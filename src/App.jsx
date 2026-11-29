@@ -1361,7 +1361,7 @@ const knowledgeArticlesTranslations = {
       id: 15,
       category: 'wellness',
       title: 'Gestione discrepanze di risultato e controversie sulle cancellazioni',
-      summary: 'Gestione professionale di correzioni colore, reazioni cutanee e rigide politiche di cancellazione.',
+      summary: 'Gestione professionale di correzioni colore, reazioni cutanées e rigide politiche di cancellazione.',
       content: 'Mantieni moduli di consenso firmati e una risoluzione dei conflitti flessibile.'
     },
     {
@@ -1656,6 +1656,10 @@ export default function RevPulsePlatform() {
   const [funnelData, setFunnelData] = useState([]);
   const [funnelLoading, setFunnelLoading] = useState(false);
 
+  const [currentUser, setCurrentUser] = useState(null);
+  const [trialRecord, setTrialRecord] = useState(null);
+  const [trialActionLoading, setTrialActionLoading] = useState(false);
+
   // Track unique daily site visits once per browser per day
   useEffect(() => {
     trackDailyVisit();
@@ -1718,20 +1722,135 @@ export default function RevPulsePlatform() {
     return () => clearInterval(timer);
   }, [heroSlides.length]);
 
+  const loadOrCreateTrialRecord = async (user, triggerDay0Email = false) => {
+    if (!user) {
+      setTrialRecord(null);
+      return null;
+    }
+    try {
+      const { data, error } = await supabase
+        .from('trial_subscriptions')
+        .select('*')
+        .eq('user_id', user.id)
+        .maybeSingle();
+
+      if (!error && data) {
+        setTrialRecord(data);
+        if (triggerDay0Email && !data.day_0_sent_at) {
+          supabase.functions.invoke('trial-email-scheduler', {
+            body: { user_id: user.id },
+          }).catch(() => {});
+        }
+        return data;
+      }
+
+      const now = new Date();
+      const ends = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+      const { data: inserted } = await supabase
+        .from('trial_subscriptions')
+        .upsert({
+          user_id: user.id,
+          email: user.email,
+          plan_status: 'trialing',
+          trial_started_at: now.toISOString(),
+          trial_ends_at: ends.toISOString(),
+        })
+        .select()
+        .single();
+
+      if (inserted) {
+        setTrialRecord(inserted);
+        supabase.functions.invoke('trial-email-scheduler', {
+          body: { user_id: user.id },
+        }).catch(() => {});
+      }
+      return inserted;
+    } catch (_e) {
+      return null;
+    }
+  };
+
   // Persist Supabase auth session across page reloads
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
       if (session?.user) {
         setCurrentUser(session.user);
+        loadOrCreateTrialRecord(session.user);
       }
     });
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      setCurrentUser(session?.user ?? null);
+      const nextUser = session?.user ?? null;
+      setCurrentUser(nextUser);
+      if (nextUser) {
+        loadOrCreateTrialRecord(nextUser);
+      } else {
+        setTrialRecord(null);
+      }
     });
 
     return () => subscription.unsubscribe();
   }, []);
+
+  const handleExtendTrialByThreeDays = async () => {
+    if (!currentUser || !trialRecord || trialRecord.extended_days >= 3) return;
+    setTrialActionLoading(true);
+    const currentEnd = new Date(trialRecord.trial_ends_at);
+    const baseTime = currentEnd > new Date() ? currentEnd : new Date();
+    const newEnd = new Date(baseTime.getTime() + 3 * 24 * 60 * 60 * 1000);
+
+    const { data, error } = await supabase
+      .from('trial_subscriptions')
+      .update({
+        plan_status: 'trialing',
+        trial_ends_at: newEnd.toISOString(),
+        extended_days: (trialRecord.extended_days || 0) + 3,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('user_id', currentUser.id)
+      .select()
+      .single();
+
+    setTrialActionLoading(false);
+    if (!error && data) {
+      setTrialRecord(data);
+      alert(`Your RevPulse trial has been extended by 3 days! New end date: ${newEnd.toLocaleDateString()}.`);
+    }
+  };
+
+  const handleCancelTrial = async () => {
+    if (!currentUser || !trialRecord) return;
+    setTrialActionLoading(true);
+    const { data, error } = await supabase
+      .from('trial_subscriptions')
+      .update({
+        plan_status: 'cancelled',
+        trial_ends_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      })
+      .eq('user_id', currentUser.id)
+      .select()
+      .single();
+
+    setTrialActionLoading(false);
+    if (!error && data) {
+      setTrialRecord(data);
+      alert('Your free trial has been cancelled. No payment card was charged.');
+    }
+  };
+
+  // Handle ?trial_action=extend or ?trial_action=subscribe deep links from emails
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const action = params.get('trial_action');
+    if (!action) return;
+
+    if (action === 'subscribe') {
+      setActiveTab('pricing');
+    } else if (action === 'extend' && currentUser && trialRecord) {
+      handleExtendTrialByThreeDays();
+    }
+  }, [currentUser, trialRecord]);
 
   const t = translations[selectedLanguage] || translations.en;
   const vt = verticalTranslations[selectedLanguage] || verticalTranslations.en;
@@ -1842,7 +1961,6 @@ export default function RevPulsePlatform() {
 
   const [aiResponse, setAiResponse] = useState('');
   const [isGenerating, setIsGenerating] = useState(false);
-  const [currentUser, setCurrentUser] = useState(null);
 
   useEffect(() => {
     const savedMeta = currentUser?.user_metadata?.connected_platforms;
@@ -1858,6 +1976,10 @@ export default function RevPulsePlatform() {
 
   const connectedPlatformList = platformMetadata.filter(p => connectedPlatforms[p.key]?.connected);
   const pendingFeedbackCount = feedbackQueue.filter(item => item.status === 'pending').length;
+
+  const daysRemaining = trialRecord?.trial_ends_at
+    ? Math.max(0, Math.ceil((new Date(trialRecord.trial_ends_at).getTime() - Date.now()) / (1000 * 60 * 60 * 24)))
+    : 7;
 
   const handleGenerateResponse = () => {
     setIsGenerating(true);
@@ -1880,9 +2002,10 @@ export default function RevPulsePlatform() {
         if (error) throw error;
         if (data?.user && data?.session) {
           setCurrentUser(data.user);
+          await loadOrCreateTrialRecord(data.user, true);
           setShowAuthModal(false);
           setActiveTab('dashboard');
-          alert(`Welcome to RevPulse! Your 7-Day Free Trial is now active.`);
+          alert(`Welcome to RevPulse! Your 7-Day Free Trial is now active and your setup email is on its way to ${email}.`);
         } else {
           alert(`Account created successfully! 📧 Check ${email} to confirm your address, or sign in now to access your 7-Day Free Trial.`);
           setAuthMode('signin');
@@ -1891,6 +2014,7 @@ export default function RevPulsePlatform() {
         const { data, error } = await supabase.auth.signInWithPassword({ email, password });
         if (error) throw error;
         setCurrentUser(data.user);
+        await loadOrCreateTrialRecord(data.user, true);
         setShowAuthModal(false);
         setActiveTab('dashboard');
       }
@@ -2401,7 +2525,13 @@ export default function RevPulsePlatform() {
           <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 bg-gray-900 border border-gray-800 p-8 rounded-3xl">
             <div>
               <div className="flex items-center space-x-3 mb-1">
-                <span className="text-xs font-semibold text-emerald-400 uppercase tracking-wider">Active 7-Day Free Trial — No Card Required</span>
+                <span className="text-xs font-semibold text-emerald-400 uppercase tracking-wider">
+                  {trialRecord?.plan_status === 'cancelled'
+                    ? 'Trial Cancelled — $0 Charged'
+                    : trialRecord?.plan_status === 'expired'
+                    ? '7-Day Free Trial Ended'
+                    : `Active Free Trial (${daysRemaining} ${daysRemaining === 1 ? 'Day' : 'Days'} Left) — No Card Required`}
+                </span>
                 <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${twilioConfig.isLive ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : 'bg-amber-500/20 text-amber-400 border border-amber-500/30'}`}>
                   {twilioConfig.isLive ? '🟢 Live Production Mode' : '🟡 Sandbox Testing Mode'}
                 </span>
@@ -2433,6 +2563,48 @@ export default function RevPulsePlatform() {
               </button>
             </div>
           </div>
+
+          {trialRecord && (
+            <div className="bg-gradient-to-r from-amber-950/40 via-gray-900 to-blue-950/40 border border-amber-500/40 p-6 rounded-3xl flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <div className="text-xs font-bold uppercase tracking-wider text-amber-400">
+                  {trialRecord.plan_status === 'cancelled'
+                    ? 'Trial Cancelled ($0 Charged)'
+                    : trialRecord.plan_status === 'expired'
+                    ? '7-Day Free Trial Ended'
+                    : `Free Trial Active — Ends ${new Date(trialRecord.trial_ends_at).toLocaleDateString()}`}
+                </div>
+                <p className="text-xs text-gray-300">
+                  {trialRecord.extended_days > 0
+                    ? `Includes your +${trialRecord.extended_days}-day extension. Need help? Contact support@revpulse.tools.`
+                    : 'No card required during trial. Extend by 3 days if you need more testing time, or choose a plan anytime.'}
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2.5 shrink-0">
+                {trialRecord.extended_days < 3 && trialRecord.plan_status !== 'cancelled' && (
+                  <button
+                    onClick={handleExtendTrialByThreeDays}
+                    disabled={trialActionLoading}
+                    className="px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold rounded-xl border-none cursor-pointer transition">
+                    + Extend Trial 3 Days
+                  </button>
+                )}
+                <button
+                  onClick={() => setActiveTab('pricing')}
+                  className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold rounded-xl border-none cursor-pointer transition">
+                  Subscribe Now ($29 / $79)
+                </button>
+                {trialRecord.plan_status === 'trialing' && (
+                  <button
+                    onClick={handleCancelTrial}
+                    disabled={trialActionLoading}
+                    className="px-3.5 py-2 bg-gray-800 hover:bg-red-950/70 text-gray-300 hover:text-red-300 text-xs font-semibold rounded-xl border-none cursor-pointer transition">
+                    Cancel Trial
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
 
           {dashboardSubTab === 'overview' && (
             <div className="space-y-8">
@@ -2487,7 +2659,13 @@ export default function RevPulsePlatform() {
                 </div>
                 <div className="bg-gray-900 border border-gray-800 p-6 rounded-2xl">
                   <div className="text-xs font-semibold text-gray-400 uppercase">Trial Status</div>
-                  <div className="text-3xl font-extrabold text-white mt-2">7 Days Free</div>
+                  <div className="text-3xl font-extrabold text-white mt-2">
+                    {trialRecord?.plan_status === 'cancelled'
+                      ? 'Cancelled'
+                      : trialRecord?.plan_status === 'expired'
+                      ? 'Ended'
+                      : `${daysRemaining} ${daysRemaining === 1 ? 'Day' : 'Days'} Free`}
+                  </div>
                   <div className="text-xs text-amber-400 mt-2">Automated email nudges active</div>
                 </div>
               </div>
@@ -2706,17 +2884,48 @@ export default function RevPulsePlatform() {
               <div>
                 <span className="text-xs font-semibold text-amber-400 uppercase tracking-wider">Automated Conversion Funnel</span>
                 <h3 className="text-xl font-bold text-white mt-1">7-Day Free Trial & Email Lifecycle Automation</h3>
-                <p className="text-xs text-gray-400 mt-1">Manage the automated welcome confirmation and Days 4, 5, and 6 trial reminder emails.</p>
+                <p className="text-xs text-gray-400 mt-1">Live delivery status for your automated Day 0 welcome, Day 3 check-in, Day 6 extension/subscribe prompt, and Day 7 closure notice.</p>
               </div>
 
               <div className="grid md:grid-cols-2 gap-6">
-                <div className="bg-gray-950 p-6 rounded-2xl border border-gray-800 space-y-3">
-                  <span className="text-xs font-bold text-white">📧 Day 0: Account Setup Confirmation</span>
-                  <p className="text-xs text-gray-400 leading-relaxed">Dispatched instantly upon registration with unrestricted 7-day trial access.</p>
+                <div className="bg-gray-950 p-6 rounded-2xl border border-gray-800 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-white">📧 Day 0: Welcome & Setup Checklist</span>
+                    <span className={`text-[11px] font-semibold ${trialRecord?.day_0_sent_at ? 'text-emerald-400' : 'text-amber-400'}`}>
+                      {trialRecord?.day_0_sent_at ? `Sent ${new Date(trialRecord.day_0_sent_at).toLocaleDateString()}` : 'Scheduled'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-gray-400 leading-relaxed">Confirms 7-day free trial and walks through connecting Google, Facebook, Instagram, Yelp, and Trustpilot pages.</p>
                 </div>
-                <div className="bg-gray-950 p-6 rounded-2xl border border-gray-800 space-y-3">
-                  <span className="text-xs font-bold text-white">📧 Days 4, 5 & 6: Trial Nudge Sequence</span>
-                  <p className="text-xs text-gray-400 leading-relaxed">Automated reminders highlighting plan options ($29 Starter or $79 Pro).</p>
+
+                <div className="bg-gray-950 p-6 rounded-2xl border border-gray-800 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-white">📧 Day 3: Single-Objective Check-In</span>
+                    <span className={`text-[11px] font-semibold ${trialRecord?.day_3_sent_at ? 'text-emerald-400' : 'text-gray-400'}`}>
+                      {trialRecord?.day_3_sent_at ? `Sent ${new Date(trialRecord.day_3_sent_at).toLocaleDateString()}` : 'Sends on Day 3'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-gray-400 leading-relaxed">Asks how they are getting along and if anything is unclear, with a direct link to support@revpulse.tools.</p>
+                </div>
+
+                <div className="bg-gray-950 p-6 rounded-2xl border border-gray-800 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-white">📧 Day 6: 1-Day Warning + Extend / Subscribe</span>
+                    <span className={`text-[11px] font-semibold ${trialRecord?.day_6_sent_at ? 'text-emerald-400' : 'text-gray-400'}`}>
+                      {trialRecord?.day_6_sent_at ? `Sent ${new Date(trialRecord.day_6_sent_at).toLocaleDateString()}` : 'Sends 24h before end'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-gray-400 leading-relaxed">Notifies that 1 day remains and offers a 1-click 3-day extension or immediate plan subscription.</p>
+                </div>
+
+                <div className="bg-gray-950 p-6 rounded-2xl border border-gray-800 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-white">📧 Day 7: Trial Closed ($0 Charged)</span>
+                    <span className={`text-[11px] font-semibold ${trialRecord?.day_7_sent_at ? 'text-emerald-400' : 'text-gray-400'}`}>
+                      {trialRecord?.day_7_sent_at ? `Sent ${new Date(trialRecord.day_7_sent_at).toLocaleDateString()}` : 'Sends at trial end'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-gray-400 leading-relaxed">Confirms trial closure with $0 billed and provides a 1-click reactivation link.</p>
                 </div>
               </div>
             </div>
