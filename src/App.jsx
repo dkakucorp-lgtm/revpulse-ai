@@ -1722,23 +1722,48 @@ export default function RevPulsePlatform() {
   }, []);
 
   useEffect(() => {
-    if (activeTab !== 'dashboard') return;
+    if (activeTab !== 'dashboard' || !currentUser?.id) {
+      setFunnelData([]);
+      return;
+    }
+
     let isMounted = true;
     setFunnelLoading(true);
-    supabase
-      .from('daily_conversion_funnel')
-      .select('*')
-      .order('day', { ascending: false })
-      .then(({ data, error }) => {
-        if (!error && data && isMounted) {
-          setFunnelData(data);
+
+    const cutoffDate = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000)
+      .toISOString()
+      .slice(0, 10);
+
+    const fetchLast14DaysFunnel = async () => {
+      try {
+        const query = supabase
+          .from('daily_conversion_funnel')
+          .select('*')
+          .gte('day', cutoffDate)
+          .order('day', { ascending: false })
+          .limit(14);
+
+        const { data, error } = await query;
+        if (!error && Array.isArray(data) && isMounted) {
+          const scoped = data.some((row) => Object.prototype.hasOwnProperty.call(row, 'user_id'))
+            ? data.filter((row) => row.user_id === currentUser.id)
+            : data;
+          setFunnelData(scoped.slice(0, 14));
+        } else if (isMounted) {
+          setFunnelData([]);
         }
+      } catch (_e) {
+        if (isMounted) setFunnelData([]);
+      } finally {
         if (isMounted) setFunnelLoading(false);
-      });
+      }
+    };
+
+    fetchLast14DaysFunnel();
     return () => {
       isMounted = false;
     };
-  }, [activeTab]);
+  }, [activeTab, currentUser?.id]);
 
   const [currentSlide, setCurrentSlide] = useState(0);
   const heroSlides = [
@@ -1839,6 +1864,7 @@ export default function RevPulsePlatform() {
       } else {
         setTrialRecord(null);
         setFeedbackQueue([]);
+        setFunnelData([]);
       }
     });
 
@@ -2041,6 +2067,7 @@ export default function RevPulsePlatform() {
     setCurrentUser(null);
     setTrialRecord(null);
     setFeedbackQueue([]);
+    setFunnelData([]);
     setConnectedPlatforms(createEmptyPlatforms());
     setConnectingPlatform(null);
     setCredentialInput('');
@@ -2189,6 +2216,7 @@ export default function RevPulsePlatform() {
   };
 
   const activePlatformMeta = platformMetadata.find(p => p.key === connectingPlatform);
+  const last14DaysFunnel = funnelData.slice(0, 14);
 
   return (
     <div className="min-h-screen bg-gray-950 text-gray-100 font-sans relative selection:bg-blue-600 selection:text-white overflow-x-hidden">
@@ -2808,9 +2836,9 @@ export default function RevPulsePlatform() {
                   </div>
                   <div className="flex flex-wrap gap-3 text-xs">
                     {(() => {
-                      const totVisitors = funnelData.reduce((acc, r) => acc + (r.unique_visitors || 0), 0);
-                      const totSignups = funnelData.reduce((acc, r) => acc + (r.new_signups || 0), 0);
-                      const totChannels = funnelData.reduce((acc, r) => acc + (r.connected_channels || 0), 0);
+                      const totVisitors = last14DaysFunnel.reduce((acc, r) => acc + (r.unique_visitors || 0), 0);
+                      const totSignups = last14DaysFunnel.reduce((acc, r) => acc + (r.new_signups || 0), 0);
+                      const totChannels = last14DaysFunnel.reduce((acc, r) => acc + (r.connected_channels || 0), 0);
                       const v2s = totVisitors > 0 ? ((totSignups / totVisitors) * 100).toFixed(1) : '0.0';
                       const s2c = totSignups > 0 ? ((totChannels / totSignups) * 100).toFixed(1) : '0.0';
                       return (
@@ -2832,6 +2860,8 @@ export default function RevPulsePlatform() {
 
                 {funnelLoading ? (
                   <div className="text-xs text-gray-400 py-6 text-center">Loading 14-day conversion data...</div>
+                ) : last14DaysFunnel.length === 0 ? (
+                  <div className="text-xs text-gray-400 py-6 text-center">No 14-day funnel records available yet.</div>
                 ) : (
                   <div className="overflow-x-auto">
                     <table className="w-full text-left border-collapse text-xs">
@@ -2847,7 +2877,7 @@ export default function RevPulsePlatform() {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-gray-800/70">
-                        {funnelData.map((row) => (
+                        {last14DaysFunnel.map((row) => (
                           <tr key={row.day} className="hover:bg-gray-950/60">
                             <td className="py-2.5 pr-4 font-medium text-white">{row.day}</td>
                             <td className="py-2.5 px-3 text-gray-200">{row.unique_visitors}</td>
