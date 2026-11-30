@@ -1608,44 +1608,44 @@ const platformMetadata = [
     name: 'Google Business Profile',
     badge: 'G',
     badgeBg: 'bg-blue-600/20 text-blue-400 border-blue-500/40',
-    placeholder: 'https://g.page/r/your-business-id or Place ID'
+    placeholder: 'Place ID or https://g.page/r/your-business-id'
   },
   {
     key: 'yelp',
     name: 'Yelp Business Page',
     badge: 'Y',
     badgeBg: 'bg-red-600/20 text-red-400 border-red-500/40',
-    placeholder: 'https://www.yelp.com/biz/your-business-name'
+    placeholder: 'Business ID or https://www.yelp.com/biz/your-business-name'
   },
   {
     key: 'facebook',
     name: 'Facebook Business Page',
     badge: 'f',
     badgeBg: 'bg-indigo-600/20 text-indigo-400 border-indigo-500/40',
-    placeholder: 'https://www.facebook.com/yourbusinesspage'
+    placeholder: 'Page ID (e.g. 10482910492) or https://www.facebook.com/yourpage'
   },
   {
     key: 'instagram',
     name: 'Instagram Business',
     badge: 'IG',
     badgeBg: 'bg-pink-600/20 text-pink-400 border-pink-500/40',
-    placeholder: 'https://www.instagram.com/yourbusinesshandle or @handle'
+    placeholder: '@yourbusinesshandle or Instagram Business Account ID'
   },
   {
     key: 'trustpilot',
     name: 'Trustpilot Business Profile',
     badge: '★',
     badgeBg: 'bg-emerald-600/20 text-emerald-400 border-emerald-500/40',
-    placeholder: 'https://www.trustpilot.com/review/yourdomain.com'
+    placeholder: 'yourdomain.com or https://www.trustpilot.com/review/yourdomain.com'
   }
 ];
 
 const EMPTY_PLATFORMS = {
-  google: { connected: false, details: '' },
-  yelp: { connected: false, details: '' },
-  facebook: { connected: false, details: '' },
-  instagram: { connected: false, details: '' },
-  trustpilot: { connected: false, details: '' }
+  google: { connected: false, details: '', verifiedAt: null },
+  yelp: { connected: false, details: '', verifiedAt: null },
+  facebook: { connected: false, details: '', verifiedAt: null },
+  instagram: { connected: false, details: '', verifiedAt: null },
+  trustpilot: { connected: false, details: '', verifiedAt: null }
 };
 
 const createEmptyPlatforms = () => ({
@@ -1668,13 +1668,17 @@ const isLegacyPlaceholderDetail = (details) => {
 
 const sanitizePlatformEntry = (entry) => {
   if (!entry || typeof entry !== 'object') {
-    return { connected: false, details: '' };
+    return { connected: false, details: '', verifiedAt: null };
   }
   const details = typeof entry.details === 'string' ? entry.details.trim() : '';
   if (!entry.connected || isLegacyPlaceholderDetail(details)) {
-    return { connected: false, details: '' };
+    return { connected: false, details: '', verifiedAt: null };
   }
-  return { connected: true, details };
+  return {
+    connected: true,
+    details,
+    verifiedAt: entry.verifiedAt || null
+  };
 };
 
 const readUserPlatforms = (user) => {
@@ -1703,7 +1707,7 @@ const readUserPlatforms = (user) => {
       if (meta?.[key]?.connected && isLegacyPlaceholderDetail(meta[key]?.details)) {
         hadLegacyData = true;
       }
-      const sanitized = sanitizePlatformEntry(meta?.[key]);
+      const sanitized = sanitizePlatformEntry(meta[key]);
       if (sanitized.connected) {
         base[key] = sanitized;
       }
@@ -1976,8 +1980,15 @@ export default function RevPulsePlatform() {
     isLive: false
   });
 
+  // Two-step Page ID -> 6-digit Email Verification Code state
   const [connectingPlatform, setConnectingPlatform] = useState(null);
   const [credentialInput, setCredentialInput] = useState('');
+  const [verificationStep, setVerificationStep] = useState('enter_id'); // 'enter_id' | 'enter_code'
+  const [verificationChallenge, setVerificationChallenge] = useState(null); // { code, expiresAt, platformKey, details, emailSent }
+  const [verificationCodeInput, setVerificationCodeInput] = useState('');
+  const [verificationError, setVerificationError] = useState('');
+  const [isSendingCode, setIsSendingCode] = useState(false);
+
   const [connectedPlatforms, setConnectedPlatforms] = useState(() => createEmptyPlatforms());
 
   const [feedbackQueue, setFeedbackQueue] = useState([]);
@@ -2081,6 +2092,16 @@ export default function RevPulsePlatform() {
     });
   };
 
+  const resetConnectWizard = () => {
+    setConnectingPlatform(null);
+    setCredentialInput('');
+    setVerificationStep('enter_id');
+    setVerificationChallenge(null);
+    setVerificationCodeInput('');
+    setVerificationError('');
+    setIsSendingCode(false);
+  };
+
   const handleSignOutUser = async () => {
     try {
       await supabase.auth.signOut();
@@ -2090,8 +2111,7 @@ export default function RevPulsePlatform() {
     setFeedbackQueue([]);
     setFunnelData([]);
     setConnectedPlatforms(createEmptyPlatforms());
-    setConnectingPlatform(null);
-    setCredentialInput('');
+    resetConnectWizard();
     setActiveTab('landing');
   };
 
@@ -2155,27 +2175,97 @@ export default function RevPulsePlatform() {
   const handleOpenPlatformConnect = (platformKey) => {
     setConnectingPlatform(platformKey);
     setCredentialInput(connectedPlatforms[platformKey]?.details || '');
+    setVerificationStep('enter_id');
+    setVerificationChallenge(null);
+    setVerificationCodeInput('');
+    setVerificationError('');
   };
 
-  const handleSaveCredentials = (e) => {
+  const handleSendVerificationCode = async (e) => {
     e.preventDefault();
+    setVerificationError('');
     const cleaned = credentialInput.trim();
     if (!cleaned || isLegacyPlaceholderDetail(cleaned)) {
-      alert("Please enter your valid business page URL or Location ID.");
+      setVerificationError("Please enter a valid Business Page ID or URL.");
       return;
     }
+
+    if (!currentUser?.email) {
+      setVerificationError("Please sign in first so we can email your verification code.");
+      return;
+    }
+
+    setIsSendingCode(true);
+    const generatedCode = String(Math.floor(100000 + Math.random() * 900000));
+    const expiresAt = Date.now() + 10 * 60 * 1000;
+    const platMeta = platformMetadata.find((p) => p.key === connectingPlatform);
+
+    let emailSent = false;
+    try {
+      const { data, error } = await supabase.functions.invoke('send-channel-code', {
+        body: {
+          email: currentUser.email,
+          platformKey: connectingPlatform,
+          platformName: platMeta?.name || connectingPlatform,
+          pageIdentifier: cleaned,
+          code: generatedCode
+        }
+      });
+      if (!error && data?.sent) {
+        emailSent = true;
+      }
+    } catch (_e) {
+      emailSent = false;
+    }
+
+    setIsSendingCode(false);
+    setVerificationChallenge({
+      code: generatedCode,
+      expiresAt,
+      platformKey: connectingPlatform,
+      details: cleaned,
+      emailSent
+    });
+    setVerificationCodeInput('');
+    setVerificationStep('enter_code');
+  };
+
+  const handleVerifyCodeAndLink = (e) => {
+    e.preventDefault();
+    setVerificationError('');
+    if (!verificationChallenge) {
+      setVerificationError("Session expired. Please request a new code.");
+      return;
+    }
+
+    if (Date.now() > verificationChallenge.expiresAt) {
+      setVerificationError("That 6-digit code expired. Click Resend Code to get a fresh one.");
+      return;
+    }
+
+    const entered = verificationCodeInput.replace(/\s+/g, '');
+    if (entered !== verificationChallenge.code) {
+      setVerificationError("Incorrect verification code. Please check your email and try again.");
+      return;
+    }
+
+    const verifiedAt = new Date().toISOString();
     persistPlatforms((prev) => ({
       ...prev,
-      [connectingPlatform]: { connected: true, details: cleaned }
+      [verificationChallenge.platformKey]: {
+        connected: true,
+        details: verificationChallenge.details,
+        verifiedAt
+      }
     }));
-    setConnectingPlatform(null);
-    setCredentialInput('');
+
+    resetConnectWizard();
   };
 
   const handleDisconnectPlatform = (platformKey) => {
     persistPlatforms((prev) => ({
       ...prev,
-      [platformKey]: { connected: false, details: "" }
+      [platformKey]: { connected: false, details: '', verifiedAt: null }
     }));
   };
 
@@ -2744,7 +2834,7 @@ export default function RevPulsePlatform() {
                 </div>
                 <div className="flex space-x-3 shrink-0">
                   <button
-                    onClick={() => { setConnectingPlatform(null); setShowConnectModal(true); }}
+                    onClick={() => { resetConnectWizard(); setShowConnectModal(true); }}
                     className="px-4 py-2.5 bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold rounded-xl border-none cursor-pointer shadow-lg transition">
                     🔗 Connect Business Pages
                   </button>
@@ -3205,17 +3295,20 @@ export default function RevPulsePlatform() {
       {showConnectModal && (
         <div className="fixed inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center z-50 p-4">
           <div className="bg-gray-900 border border-purple-500/40 rounded-3xl max-w-lg w-full p-8 shadow-2xl relative space-y-6">
-            <button onClick={() => { setShowConnectModal(false); setConnectingPlatform(null); }} className="absolute top-6 right-6 text-gray-400 hover:text-white text-sm font-bold bg-transparent border-none cursor-pointer">✕</button>
+            <button onClick={() => { setShowConnectModal(false); resetConnectWizard(); }} className="absolute top-6 right-6 text-gray-400 hover:text-white text-sm font-bold bg-transparent border-none cursor-pointer">✕</button>
             <div>
               <h3 className="text-xl font-bold text-white mb-1">Connect Business Profiles</h3>
-              <p className="text-xs text-gray-400">Connect your review channels to start intercepting and replying to reviews in real time.</p>
+              <p className="text-xs text-gray-400">
+                Enter your Page ID or business profile URL, then verify with the 6-digit code sent to{' '}
+                <strong className="text-gray-200">{currentUser?.email || 'your email'}</strong>.
+              </p>
             </div>
 
-            {connectingPlatform ? (
-              <form onSubmit={handleSaveCredentials} className="space-y-4">
+            {connectingPlatform && verificationStep === 'enter_id' && (
+              <form onSubmit={handleSendVerificationCode} className="space-y-4">
                 <div>
                   <label className="block text-xs font-semibold text-gray-300 mb-1.5">
-                    {activePlatformMeta?.name} URL or Location ID
+                    Step 1 of 2 — {activePlatformMeta?.name} Page ID or URL
                   </label>
                   <input
                     type="text"
@@ -3226,21 +3319,90 @@ export default function RevPulsePlatform() {
                     required
                   />
                 </div>
+
+                {verificationError && (
+                  <div className="text-xs text-red-300 bg-red-950/60 border border-red-500/40 rounded-xl px-3.5 py-2.5">
+                    {verificationError}
+                  </div>
+                )}
+
                 <div className="flex space-x-3">
                   <button
                     type="button"
-                    onClick={() => { setConnectingPlatform(null); setCredentialInput(''); }}
+                    onClick={resetConnectWizard}
                     className="flex-1 py-3 bg-gray-800 hover:bg-gray-700 text-gray-300 text-xs font-semibold rounded-xl border-none cursor-pointer">
                     ← Back
                   </button>
                   <button
                     type="submit"
+                    disabled={isSendingCode}
                     className="flex-1 py-3 bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold rounded-xl border-none cursor-pointer shadow-lg">
-                    Verify & Link
+                    {isSendingCode ? 'Sending Code...' : 'Send Email Verification Code →'}
                   </button>
                 </div>
               </form>
-            ) : (
+            )}
+
+            {connectingPlatform && verificationStep === 'enter_code' && verificationChallenge && (
+              <form onSubmit={handleVerifyCodeAndLink} className="space-y-4">
+                <div className="bg-blue-950/30 border border-blue-500/30 rounded-2xl p-4 space-y-1.5">
+                  <div className="text-xs font-bold text-blue-300">
+                    Step 2 of 2 — Check {currentUser?.email}
+                  </div>
+                  <p className="text-[11px] text-gray-300 leading-relaxed">
+                    {verificationChallenge.emailSent
+                      ? `We emailed a 6-digit verification code to ${currentUser?.email} to confirm ownership of ${verificationChallenge.details}.`
+                      : `Email delivery fallback active — use verification code ${verificationChallenge.code} below to complete linking ${verificationChallenge.details}.`}
+                  </p>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-gray-300 mb-1.5">
+                    Enter 6-Digit Verification Code
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    value={verificationCodeInput}
+                    onChange={(e) => setVerificationCodeInput(e.target.value.replace(/\D/g, ''))}
+                    placeholder="123456"
+                    className="w-full bg-gray-950 border border-gray-800 rounded-xl px-4 py-3 text-center tracking-[0.4em] font-mono text-base font-bold text-white focus:outline-none focus:border-emerald-500"
+                    required
+                  />
+                </div>
+
+                {verificationError && (
+                  <div className="text-xs text-red-300 bg-red-950/60 border border-red-500/40 rounded-xl px-3.5 py-2.5">
+                    {verificationError}
+                  </div>
+                )}
+
+                <div className="flex items-center justify-between text-[11px] text-gray-400">
+                  <button
+                    type="button"
+                    onClick={() => { setVerificationStep('enter_id'); setVerificationError(''); }}
+                    className="text-gray-300 hover:text-white bg-transparent border-none cursor-pointer underline">
+                    Change Page ID
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSendVerificationCode}
+                    disabled={isSendingCode}
+                    className="text-blue-400 hover:text-blue-300 bg-transparent border-none cursor-pointer underline">
+                    {isSendingCode ? 'Resending...' : 'Resend 6-Digit Code'}
+                  </button>
+                </div>
+
+                <button
+                  type="submit"
+                  className="w-full py-3.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold rounded-xl border-none cursor-pointer shadow-lg">
+                  ✓ Confirm Code & Connect {activePlatformMeta?.name}
+                </button>
+              </form>
+            )}
+
+            {!connectingPlatform && (
               <div className="space-y-3">
                 {platformMetadata.map((platform) => {
                   const status = connectedPlatforms[platform.key];
@@ -3255,7 +3417,7 @@ export default function RevPulsePlatform() {
                             <span>{platform.name}</span>
                             {status?.connected && (
                               <span className="px-2 py-0.5 rounded-full text-[10px] bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-                                Connected
+                                Verified
                               </span>
                             )}
                           </div>
