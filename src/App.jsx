@@ -1241,7 +1241,7 @@ const knowledgeArticlesTranslations = {
       category: 'legal',
       title: 'Transparencia de horas facturables y revisiones proactivas con clientes',
       summary: 'Eliminación de facturas crípticas y apagones de comunicación en firmas de abogados y consultorías.',
-      content: 'Envía facturas detalladas centradas en el valor junto con un breve correo electrónico resumen el viernes por la tarde.'
+      content: 'Envíe facturas detalladas centradas en el valor junto con un breve correo electrónico resumen el viernes por la tarde.'
     },
     {
       id: 15,
@@ -1640,6 +1640,59 @@ const platformMetadata = [
   }
 ];
 
+const EMPTY_PLATFORMS = {
+  google: { connected: false, details: '' },
+  yelp: { connected: false, details: '' },
+  facebook: { connected: false, details: '' },
+  instagram: { connected: false, details: '' },
+  trustpilot: { connected: false, details: '' }
+};
+
+const createEmptyPlatforms = () => ({
+  google: { ...EMPTY_PLATFORMS.google },
+  yelp: { ...EMPTY_PLATFORMS.yelp },
+  facebook: { ...EMPTY_PLATFORMS.facebook },
+  instagram: { ...EMPTY_PLATFORMS.instagram },
+  trustpilot: { ...EMPTY_PLATFORMS.trustpilot }
+});
+
+const getPlatformStorageKey = (userId) =>
+  userId ? `revpulse_connected_platforms_${userId}` : 'revpulse_connected_platforms_guest';
+
+const readUserPlatforms = (user) => {
+  const base = createEmptyPlatforms();
+  if (!user?.id) return base;
+
+  try {
+    const raw = localStorage.getItem(getPlatformStorageKey(user.id));
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      for (const key of Object.keys(base)) {
+        if (parsed?.[key] && typeof parsed[key] === 'object') {
+          base[key] = {
+            connected: Boolean(parsed[key].connected),
+            details: typeof parsed[key].details === 'string' ? parsed[key].details : ''
+          };
+        }
+      }
+    }
+  } catch (_e) {}
+
+  const meta = user?.user_metadata?.connected_platforms;
+  if (meta && typeof meta === 'object') {
+    for (const key of Object.keys(base)) {
+      if (meta[key] && typeof meta[key] === 'object') {
+        base[key] = {
+          connected: Boolean(meta[key].connected),
+          details: typeof meta[key].details === 'string' ? meta[key].details : ''
+        };
+      }
+    }
+  }
+
+  return base;
+};
+
 export default function RevPulsePlatform() {
   const [activeTab, setActiveTab] = useState('landing');
   const [selectedVertical, setSelectedVertical] = useState('hvac');
@@ -1660,12 +1713,14 @@ export default function RevPulsePlatform() {
   const [trialRecord, setTrialRecord] = useState(null);
   const [trialActionLoading, setTrialActionLoading] = useState(false);
 
-  // Track unique daily site visits once per browser per day
   useEffect(() => {
     trackDailyVisit();
+    try {
+      localStorage.removeItem("revpulse_connected_platforms");
+      localStorage.removeItem("revpulse_connected_platforms_guest");
+    } catch (_e) {}
   }, []);
 
-  // Load 14-day traffic & conversion funnel rows when dashboard is active
   useEffect(() => {
     if (activeTab !== 'dashboard') return;
     let isMounted = true;
@@ -1685,7 +1740,6 @@ export default function RevPulsePlatform() {
     };
   }, [activeTab]);
 
-  // Hero Slider State
   const [currentSlide, setCurrentSlide] = useState(0);
   const heroSlides = [
     {
@@ -1714,7 +1768,6 @@ export default function RevPulsePlatform() {
     }
   ];
 
-  // Auto-advance hero slider
   useEffect(() => {
     const timer = setInterval(() => {
       setCurrentSlide((prev) => (prev + 1) % heroSlides.length);
@@ -1770,7 +1823,6 @@ export default function RevPulsePlatform() {
     }
   };
 
-  // Persist Supabase auth session across page reloads
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
       if (session?.user) {
@@ -1786,6 +1838,7 @@ export default function RevPulsePlatform() {
         loadOrCreateTrialRecord(nextUser);
       } else {
         setTrialRecord(null);
+        setFeedbackQueue([]);
       }
     });
 
@@ -1839,7 +1892,6 @@ export default function RevPulsePlatform() {
     }
   };
 
-  // Handle ?trial_action=extend or ?trial_action=subscribe deep links from emails
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const action = params.get('trial_action');
@@ -1858,7 +1910,6 @@ export default function RevPulsePlatform() {
   const dt = (demoContentTranslations[selectedLanguage] || demoContentTranslations.en)[selectedVertical] || verticalData[selectedVertical];
   const knowledgeArticles = knowledgeArticlesTranslations[selectedLanguage] || knowledgeArticlesTranslations.en;
 
-  // Knowledge Center State
   const [knowledgeSearch, setKnowledgeSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('all');
 
@@ -1868,7 +1919,6 @@ export default function RevPulsePlatform() {
     return matchesSearch && matchesCategory;
   });
 
-  // Sandbox State
   const [sandboxChannel, setSandboxChannel] = useState('sms');
   const [sandboxPhone, setSandboxPhone] = useState('+13212763473');
   const [sandboxReviewRating, setSandboxReviewRating] = useState('1');
@@ -1882,34 +1932,18 @@ export default function RevPulsePlatform() {
     isLive: false
   });
 
-  // Business Profile Integrations State
   const [connectingPlatform, setConnectingPlatform] = useState(null);
   const [credentialInput, setCredentialInput] = useState('');
+  const [connectedPlatforms, setConnectedPlatforms] = useState(() => createEmptyPlatforms());
 
-  const [connectedPlatforms, setConnectedPlatforms] = useState(() => {
-    try {
-      const saved = localStorage.getItem("revpulse_connected_platforms");
-      if (saved) return { ...({
-    google: { connected: true, details: 'Google Business Profile #8821' },
-    yelp: { connected: false, details: '' },
-    facebook: { connected: false, details: '' },
-    instagram: { connected: false, details: '' },
-    trustpilot: { connected: false, details: '' }
-  }), ...JSON.parse(saved) };
-    } catch (_e) {}
-    return {
-    google: { connected: true, details: 'Google Business Profile #8821' },
-    yelp: { connected: false, details: '' },
-    facebook: { connected: false, details: '' },
-    instagram: { connected: false, details: '' },
-    trustpilot: { connected: false, details: '' }
-  };
-  });
-
-  // Interactive Dashboard Feedback Queue State
   const [feedbackQueue, setFeedbackQueue] = useState([]);
 
   useEffect(() => {
+    if (!currentUser?.id) {
+      setFeedbackQueue([]);
+      return;
+    }
+
     let isMounted = true;
     const mapRow = (row) => ({
       id: row.id,
@@ -1917,9 +1951,13 @@ export default function RevPulsePlatform() {
       customer: row.reviewer_name || "Customer",
       rating: row.rating || 3,
       vertical: row.location_id || "General Inquiry",
-      time: row.created_at ? new Date(row.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "Live",
+      time: row.created_at
+        ? new Date(row.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+        : "Live",
       text: row.review_text || "",
-      aiDraft: row.ai_private_draft || "Hello! Thank you for reaching out. Our team is reviewing your inquiry and will follow up shortly.",
+      aiDraft:
+        row.ai_private_draft ||
+        "Hello! Thank you for reaching out. Our team is reviewing your inquiry and will follow up shortly.",
       status: row.status || "pending",
       isLiveDb: true
     });
@@ -1929,9 +1967,11 @@ export default function RevPulsePlatform() {
         const { data, error } = await supabase
           .from("reviews")
           .select("*")
+          .eq("user_id", currentUser.id)
           .order("created_at", { ascending: false })
           .limit(25);
-        if (!error && data && data.length > 0 && isMounted) {
+
+        if (!error && Array.isArray(data) && isMounted) {
           setFeedbackQueue(data.map(mapRow));
         }
       } catch (_e) {}
@@ -1940,19 +1980,28 @@ export default function RevPulsePlatform() {
     loadLiveReviews();
 
     const channel = supabase
-      .channel("public:reviews")
-      .on("postgres_changes", { event: "INSERT", schema: "public", table: "reviews" }, (payload) => {
-        if (payload?.new && isMounted) {
-          setFeedbackQueue((prev) => [mapRow(payload.new), ...prev]);
+      .channel(`public:reviews:user:${currentUser.id}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "reviews",
+          filter: `user_id=eq.${currentUser.id}`
+        },
+        (payload) => {
+          if (payload?.new && isMounted) {
+            setFeedbackQueue((prev) => [mapRow(payload.new), ...prev]);
+          }
         }
-      })
+      )
       .subscribe();
 
     return () => {
       isMounted = false;
       supabase.removeChannel(channel);
     };
-  }, []);
+  }, [currentUser?.id]);
 
   const [chatMessage, setChatMessage] = useState('');
   const [chatLogs, setChatLogs] = useState([
@@ -1963,16 +2012,40 @@ export default function RevPulsePlatform() {
   const [isGenerating, setIsGenerating] = useState(false);
 
   useEffect(() => {
-    const savedMeta = currentUser?.user_metadata?.connected_platforms;
-    if (savedMeta && typeof savedMeta === "object") {
-      setConnectedPlatforms((prev) => {
-        const next = { ...prev, ...savedMeta };
-        try { localStorage.setItem("revpulse_connected_platforms", JSON.stringify(next)); } catch (_e) {}
-        supabase.auth.updateUser({ data: { connected_platforms: next } }).catch(() => {});
-        return next;
-      });
+    const next = readUserPlatforms(currentUser);
+    setConnectedPlatforms(next);
+    if (currentUser?.id) {
+      try {
+        localStorage.setItem(getPlatformStorageKey(currentUser.id), JSON.stringify(next));
+      } catch (_e) {}
     }
-  }, [currentUser]);
+  }, [currentUser?.id, currentUser?.user_metadata?.connected_platforms]);
+
+  const persistPlatforms = (updater) => {
+    setConnectedPlatforms((prev) => {
+      const next = updater(prev);
+      if (currentUser?.id) {
+        try {
+          localStorage.setItem(getPlatformStorageKey(currentUser.id), JSON.stringify(next));
+        } catch (_e) {}
+        supabase.auth.updateUser({ data: { connected_platforms: next } }).catch(() => {});
+      }
+      return next;
+    });
+  };
+
+  const handleSignOutUser = async () => {
+    try {
+      await supabase.auth.signOut();
+    } catch (_e) {}
+    setCurrentUser(null);
+    setTrialRecord(null);
+    setFeedbackQueue([]);
+    setConnectedPlatforms(createEmptyPlatforms());
+    setConnectingPlatform(null);
+    setCredentialInput('');
+    setActiveTab('landing');
+  };
 
   const connectedPlatformList = platformMetadata.filter(p => connectedPlatforms[p.key]?.connected);
   const pendingFeedbackCount = feedbackQueue.filter(item => item.status === 'pending').length;
@@ -2042,23 +2115,19 @@ export default function RevPulsePlatform() {
       alert("Please enter your page link or ID.");
       return;
     }
-    setConnectedPlatforms(prev => {
-      const next = { ...prev, [connectingPlatform]: { connected: true, details: credentialInput.trim() } };
-      try { localStorage.setItem("revpulse_connected_platforms", JSON.stringify(next)); } catch (_e) {}
-      supabase.auth.updateUser({ data: { connected_platforms: next } }).catch(() => {});
-      return next;
-    });
+    persistPlatforms((prev) => ({
+      ...prev,
+      [connectingPlatform]: { connected: true, details: credentialInput.trim() }
+    }));
     setConnectingPlatform(null);
     setCredentialInput('');
   };
 
   const handleDisconnectPlatform = (platformKey) => {
-    setConnectedPlatforms(prev => {
-      const next = { ...prev, [platformKey]: { connected: false, details: "" } };
-      try { localStorage.setItem("revpulse_connected_platforms", JSON.stringify(next)); } catch (_e) {}
-      supabase.auth.updateUser({ data: { connected_platforms: next } }).catch(() => {});
-      return next;
-    });
+    persistPlatforms((prev) => ({
+      ...prev,
+      [platformKey]: { connected: false, details: "" }
+    }));
   };
 
   const handleQueueAction = async (id, actionType) => {
@@ -2169,7 +2238,7 @@ export default function RevPulsePlatform() {
             <div className="hidden lg:flex items-center space-x-3">
               {currentUser ? (
                 <button
-                  onClick={() => { supabase.auth.signOut(); setCurrentUser(null); setActiveTab('landing'); }}
+                  onClick={handleSignOutUser}
                   className="text-xs sm:text-sm text-red-400 hover:text-red-300 transition font-medium px-2.5 py-2 bg-transparent border-none cursor-pointer">
                   {t.signOut} ({currentUser.email})
                 </button>
@@ -2189,7 +2258,6 @@ export default function RevPulsePlatform() {
               )}
             </div>
 
-            {/* Mobile Hamburger Button */}
             <button
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
               className="lg:hidden p-2 text-gray-300 hover:text-white focus:outline-none bg-gray-900 border border-gray-800 rounded-xl cursor-pointer">
@@ -2204,7 +2272,6 @@ export default function RevPulsePlatform() {
           </div>
         </div>
 
-        {/* Mobile Dropdown Navigation Menu */}
         {mobileMenuOpen && (
           <div className="lg:hidden bg-gray-900/95 backdrop-blur-xl border-b border-gray-800 px-6 py-6 space-y-4 animate-fadeIn">
             <div className="flex flex-col space-y-3 font-medium text-sm">
@@ -2220,7 +2287,7 @@ export default function RevPulsePlatform() {
             <div className="pt-4 border-t border-gray-800 flex flex-col space-y-3">
               {currentUser ? (
                 <button
-                  onClick={() => { supabase.auth.signOut(); setCurrentUser(null); setActiveTab('landing'); setMobileMenuOpen(false); }}
+                  onClick={() => { handleSignOutUser(); setMobileMenuOpen(false); }}
                   className="text-left text-red-400 hover:text-red-300 font-medium py-2 bg-transparent border-none cursor-pointer">
                   {t.signOut} ({currentUser.email})
                 </button>
@@ -2245,7 +2312,6 @@ export default function RevPulsePlatform() {
 
       {activeTab === 'landing' && (
         <main className="max-w-7xl mx-auto px-4 sm:px-6 pt-8 pb-20 space-y-16">
-          {/* Hero Slider Section */}
           <div className="relative rounded-3xl overflow-hidden shadow-2xl border border-blue-500/30 bg-gray-900">
             <div className="relative w-full aspect-[4/3] sm:aspect-[21/9] min-h-[350px] sm:min-h-[500px] bg-gradient-to-br from-gray-900 via-gray-950 to-blue-950">
               {heroSlides.map((slide, index) => (
@@ -2295,7 +2361,6 @@ export default function RevPulsePlatform() {
               ))}
             </div>
 
-            {/* Slider Navigation Dots */}
             <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-30 flex space-x-2 bg-gray-950/60 backdrop-blur-md px-4 py-2 rounded-full border border-gray-800">
               {heroSlides.map((_, idx) => (
                 <button
@@ -2308,7 +2373,6 @@ export default function RevPulsePlatform() {
             </div>
           </div>
 
-          {/* 3-Step Simple Workflow */}
           <section className="space-y-8 pt-6 border-t border-gray-800/80">
             <div className="text-center space-y-2">
               <span className="text-xs font-semibold text-blue-400 uppercase tracking-wider">{t.howItWorks}</span>
@@ -2337,7 +2401,6 @@ export default function RevPulsePlatform() {
             </div>
           </section>
 
-          {/* Interactive Demo Section with Kaku Mascot */}
           <section id="sandbox-demo" className="max-w-4xl mx-auto pt-4">
             <div className="bg-gray-900/90 border border-gray-800/80 rounded-3xl p-6 sm:p-8 shadow-2xl relative mt-8">
               <div className="absolute -top-10 left-6 flex items-center space-x-3 bg-gray-900 border border-blue-500/50 px-4 py-2.5 rounded-2xl shadow-2xl z-20">
@@ -2670,7 +2733,6 @@ export default function RevPulsePlatform() {
                 </div>
               </div>
 
-              {/* Interactive Review & Recovery Approval Queue */}
               <div className="bg-gray-900 border border-gray-800 p-6 sm:p-8 rounded-3xl space-y-6">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
@@ -2738,7 +2800,6 @@ export default function RevPulsePlatform() {
                 </div>
               </div>
 
-              {/* 14-Day Traffic & Conversion Rate Funnel */}
               <div className="bg-gray-900 border border-gray-800 p-6 sm:p-8 rounded-3xl space-y-5">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
@@ -3213,7 +3274,6 @@ export default function RevPulsePlatform() {
         </div>
       )}
 
-      {/* Floating Kaku Assistant Button */}
       <div className="fixed bottom-6 right-6 z-40">
         <button
           onClick={() => setShowSituationRoom(true)}
