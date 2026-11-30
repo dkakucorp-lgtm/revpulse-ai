@@ -1734,21 +1734,18 @@ export default function RevPulsePlatform() {
       .toISOString()
       .slice(0, 10);
 
-    const fetchLast14DaysFunnel = async () => {
+    const fetchUserLast14DaysFunnel = async () => {
       try {
-        const query = supabase
+        const { data, error } = await supabase
           .from('daily_conversion_funnel')
           .select('*')
+          .eq('user_id', currentUser.id)
           .gte('day', cutoffDate)
           .order('day', { ascending: false })
           .limit(14);
 
-        const { data, error } = await query;
         if (!error && Array.isArray(data) && isMounted) {
-          const scoped = data.some((row) => Object.prototype.hasOwnProperty.call(row, 'user_id'))
-            ? data.filter((row) => row.user_id === currentUser.id)
-            : data;
-          setFunnelData(scoped.slice(0, 14));
+          setFunnelData(data.slice(0, 14));
         } else if (isMounted) {
           setFunnelData([]);
         }
@@ -1759,7 +1756,7 @@ export default function RevPulsePlatform() {
       }
     };
 
-    fetchLast14DaysFunnel();
+    fetchUserLast14DaysFunnel();
     return () => {
       isMounted = false;
     };
@@ -2861,7 +2858,7 @@ export default function RevPulsePlatform() {
                 {funnelLoading ? (
                   <div className="text-xs text-gray-400 py-6 text-center">Loading 14-day conversion data...</div>
                 ) : last14DaysFunnel.length === 0 ? (
-                  <div className="text-xs text-gray-400 py-6 text-center">No 14-day funnel records available yet.</div>
+                  <div className="text-xs text-gray-400 py-6 text-center">No 14-day funnel records for this account yet.</div>
                 ) : (
                   <div className="overflow-x-auto">
                     <table className="w-full text-left border-collapse text-xs">
