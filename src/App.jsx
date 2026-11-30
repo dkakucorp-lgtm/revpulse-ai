@@ -1679,7 +1679,7 @@ const sanitizePlatformEntry = (entry) => {
 
 const readUserPlatforms = (user) => {
   const base = createEmptyPlatforms();
-  if (!user?.id) return base;
+  if (!user?.id) return { platforms: base, hadLegacyData: false };
 
   let hadLegacyData = false;
 
