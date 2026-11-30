@@ -614,7 +614,7 @@ const categoryTranslations = {
     ecommerce: "التجارة الإلكترونية",
     automotive: "إصلاح السيارات",
     financial: "التمويل والمحاسبة",
-    legal: "الشؤون القانونية",
+    legal: "الشؤون القانونية والاستشارات",
     wellness: "الصحة والجمال",
     veterinary: "الطب البيطري والحيوانات"
   },
@@ -1657,23 +1657,42 @@ const createEmptyPlatforms = () => ({
 });
 
 const getPlatformStorageKey = (userId) =>
-  userId ? `revpulse_connected_platforms_${userId}` : 'revpulse_connected_platforms_guest';
+  userId ? `revpulse_connected_platforms_v2_${userId}` : 'revpulse_connected_platforms_guest';
+
+const isLegacyPlaceholderDetail = (details) => {
+  if (typeof details !== 'string') return false;
+  const trimmed = details.trim();
+  if (!trimmed) return true;
+  return /#8821\b/i.test(trimmed) || /^google business profile #\d+$/i.test(trimmed);
+};
+
+const sanitizePlatformEntry = (entry) => {
+  if (!entry || typeof entry !== 'object') {
+    return { connected: false, details: '' };
+  }
+  const details = typeof entry.details === 'string' ? entry.details.trim() : '';
+  if (!entry.connected || isLegacyPlaceholderDetail(details)) {
+    return { connected: false, details: '' };
+  }
+  return { connected: true, details };
+};
 
 const readUserPlatforms = (user) => {
   const base = createEmptyPlatforms();
   if (!user?.id) return base;
 
+  let hadLegacyData = false;
+
   try {
+    localStorage.removeItem(`revpulse_connected_platforms_${user.id}`);
     const raw = localStorage.getItem(getPlatformStorageKey(user.id));
     if (raw) {
       const parsed = JSON.parse(raw);
       for (const key of Object.keys(base)) {
-        if (parsed?.[key] && typeof parsed[key] === 'object') {
-          base[key] = {
-            connected: Boolean(parsed[key].connected),
-            details: typeof parsed[key].details === 'string' ? parsed[key].details : ''
-          };
+        if (parsed?.[key]?.connected && isLegacyPlaceholderDetail(parsed[key]?.details)) {
+          hadLegacyData = true;
         }
+        base[key] = sanitizePlatformEntry(parsed?.[key]);
       }
     }
   } catch (_e) {}
@@ -1681,16 +1700,17 @@ const readUserPlatforms = (user) => {
   const meta = user?.user_metadata?.connected_platforms;
   if (meta && typeof meta === 'object') {
     for (const key of Object.keys(base)) {
-      if (meta[key] && typeof meta[key] === 'object') {
-        base[key] = {
-          connected: Boolean(meta[key].connected),
-          details: typeof meta[key].details === 'string' ? meta[key].details : ''
-        };
+      if (meta?.[key]?.connected && isLegacyPlaceholderDetail(meta[key]?.details)) {
+        hadLegacyData = true;
+      }
+      const sanitized = sanitizePlatformEntry(meta?.[key]);
+      if (sanitized.connected) {
+        base[key] = sanitized;
       }
     }
   }
 
-  return base;
+  return { platforms: base, hadLegacyData };
 };
 
 export default function RevPulsePlatform() {
@@ -1862,6 +1882,7 @@ export default function RevPulsePlatform() {
         setTrialRecord(null);
         setFeedbackQueue([]);
         setFunnelData([]);
+        setConnectedPlatforms(createEmptyPlatforms());
       }
     });
 
@@ -2035,12 +2056,15 @@ export default function RevPulsePlatform() {
   const [isGenerating, setIsGenerating] = useState(false);
 
   useEffect(() => {
-    const next = readUserPlatforms(currentUser);
-    setConnectedPlatforms(next);
+    const { platforms, hadLegacyData } = readUserPlatforms(currentUser);
+    setConnectedPlatforms(platforms);
     if (currentUser?.id) {
       try {
-        localStorage.setItem(getPlatformStorageKey(currentUser.id), JSON.stringify(next));
+        localStorage.setItem(getPlatformStorageKey(currentUser.id), JSON.stringify(platforms));
       } catch (_e) {}
+      if (hadLegacyData) {
+        supabase.auth.updateUser({ data: { connected_platforms: platforms } }).catch(() => {});
+      }
     }
   }, [currentUser?.id, currentUser?.user_metadata?.connected_platforms]);
 
@@ -2135,13 +2159,14 @@ export default function RevPulsePlatform() {
 
   const handleSaveCredentials = (e) => {
     e.preventDefault();
-    if (!credentialInput.trim()) {
-      alert("Please enter your page link or ID.");
+    const cleaned = credentialInput.trim();
+    if (!cleaned || isLegacyPlaceholderDetail(cleaned)) {
+      alert("Please enter your valid business page URL or Location ID.");
       return;
     }
     persistPlatforms((prev) => ({
       ...prev,
-      [connectingPlatform]: { connected: true, details: credentialInput.trim() }
+      [connectingPlatform]: { connected: true, details: cleaned }
     }));
     setConnectingPlatform(null);
     setCredentialInput('');
@@ -2766,63 +2791,69 @@ export default function RevPulsePlatform() {
                   </div>
                 </div>
 
-                <div className="space-y-4">
-                  {feedbackQueue.map((item) => (
-                    <div key={item.id} className="bg-gray-950 border border-gray-800 rounded-2xl p-5 space-y-4">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center space-x-2.5">
-                          <span className="px-2.5 py-1 rounded-lg bg-purple-600/20 text-purple-300 border border-purple-500/30 text-[11px] font-bold">
-                            {item.platform}
-                          </span>
-                          <span className="text-xs font-bold text-white">{item.customer}</span>
-                          <span className="text-xs text-amber-400">{'★'.repeat(item.rating)}{'☆'.repeat(5 - item.rating)}</span>
-                          <span className="text-[11px] text-gray-500">• {item.vertical} • {item.time}</span>
-                        </div>
-                        <span
-                          className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${
-                            item.status === 'pending'
-                              ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                {feedbackQueue.length === 0 ? (
+                  <div className="text-xs text-gray-400 py-8 text-center bg-gray-950 border border-gray-800 rounded-2xl">
+                    No customer reviews or feedback items for this account yet. Connect a business page above to start intercepting reviews.
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    {feedbackQueue.map((item) => (
+                      <div key={item.id} className="bg-gray-950 border border-gray-800 rounded-2xl p-5 space-y-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center space-x-2.5">
+                            <span className="px-2.5 py-1 rounded-lg bg-purple-600/20 text-purple-300 border border-purple-500/30 text-[11px] font-bold">
+                              {item.platform}
+                            </span>
+                            <span className="text-xs font-bold text-white">{item.customer}</span>
+                            <span className="text-xs text-amber-400">{'★'.repeat(item.rating)}{'☆'.repeat(5 - item.rating)}</span>
+                            <span className="text-[11px] text-gray-500">• {item.vertical} • {item.time}</span>
+                          </div>
+                          <span
+                            className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${
+                              item.status === 'pending'
+                                ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                                : item.status === 'approved'
+                                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                                : 'bg-blue-500/20 text-blue-300 border border-blue-500/30'
+                            }`}
+                          >
+                            {item.status === 'pending'
+                              ? 'Awaiting Human Approval'
                               : item.status === 'approved'
-                              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-                              : 'bg-blue-500/20 text-blue-300 border border-blue-500/30'
-                          }`}
-                        >
-                          {item.status === 'pending'
-                            ? 'Awaiting Human Approval'
-                            : item.status === 'approved'
-                            ? '✓ Public Reply Published'
-                            : '📲 Private Recovery Dispatched'}
-                        </span>
-                      </div>
-
-                      <p className="text-xs text-gray-300 bg-gray-900/90 p-3.5 rounded-xl border border-gray-800/80">
-                        “{item.text}”
-                      </p>
-
-                      <div className="bg-blue-950/20 border border-blue-800/40 rounded-xl p-4 space-y-2">
-                        <div className="text-[11px] font-bold text-blue-400 uppercase tracking-wider">REVPULSE SUGGESTED RESPONSE</div>
-                        <p className="text-xs text-gray-200 leading-relaxed">{item.aiDraft}</p>
-                      </div>
-
-                      {item.status === 'pending' && (
-                        <div className="flex flex-wrap gap-2.5 pt-1">
-                          <button
-                            onClick={() => handleQueueAction(item.id, 'approve')}
-                            className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold rounded-xl border-none cursor-pointer transition">
-                            ✓ Approve & Publish Reply
-                          </button>
-                          {item.rating <= 3 && (
-                            <button
-                              onClick={() => handleQueueAction(item.id, 'recover')}
-                              className="px-4 py-2 bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold rounded-xl border-none cursor-pointer transition">
-                              📲 Trigger Private SMS/WhatsApp Recovery
-                            </button>
-                          )}
+                              ? '✓ Public Reply Published'
+                              : '📲 Private Recovery Dispatched'}
+                          </span>
                         </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
+
+                        <p className="text-xs text-gray-300 bg-gray-900/90 p-3.5 rounded-xl border border-gray-800/80">
+                          “{item.text}”
+                        </p>
+
+                        <div className="bg-blue-950/20 border border-blue-800/40 rounded-xl p-4 space-y-2">
+                          <div className="text-[11px] font-bold text-blue-400 uppercase tracking-wider">REVPULSE SUGGESTED RESPONSE</div>
+                          <p className="text-xs text-gray-200 leading-relaxed">{item.aiDraft}</p>
+                        </div>
+
+                        {item.status === 'pending' && (
+                          <div className="flex flex-wrap gap-2.5 pt-1">
+                            <button
+                              onClick={() => handleQueueAction(item.id, 'approve')}
+                              className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold rounded-xl border-none cursor-pointer transition">
+                              ✓ Approve & Publish Reply
+                            </button>
+                            {item.rating <= 3 && (
+                              <button
+                                onClick={() => handleQueueAction(item.id, 'recover')}
+                                className="px-4 py-2 bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold rounded-xl border-none cursor-pointer transition">
+                                📲 Trigger Private SMS/WhatsApp Recovery
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div className="bg-gray-900 border border-gray-800 p-6 sm:p-8 rounded-3xl space-y-5">
