@@ -60,7 +60,7 @@ const translations = {
     proPeriod: " / month",
     proFeature1: "✓ Up to 3 active locations",
     proFeature2: "✓ Omnichannel SMS, WhatsApp & Email suite",
-    proFeature3: "✓ Built-in Testing & Sandbox Lab",
+    proFeature3: "✓ Live feedback intercept & recovery queue",
     mostPopular: "Most Popular",
 
     legalSubtitle: "Legal & Compliance",
@@ -136,7 +136,7 @@ const translations = {
     proPeriod: " / mois",
     proFeature1: "✓ Jusqu'à 3 emplacements actifs",
     proFeature2: "✓ Suite omnicanale SMS, WhatsApp et e-mail",
-    proFeature3: "✓ Laboratoire de test et bac à sable intégré",
+    proFeature3: "✓ File d'interception et de récupération en direct",
     mostPopular: "Le Plus Populaire",
 
     legalSubtitle: "Juridique & Conformité",
@@ -212,7 +212,7 @@ const translations = {
     proPeriod: " / mes",
     proFeature1: "✓ Hasta 3 ubicaciones activas",
     proFeature2: "✓ Suite omnicanal de SMS, WhatsApp y Email",
-    proFeature3: "✓ Laboratorio de pruebas y entorno de pruebas integrado",
+    proFeature3: "✓ Cola de intercepción y recuperación en vivo",
     mostPopular: "Más Popular",
 
     legalSubtitle: "Legal y Cumplimiento",
@@ -288,7 +288,7 @@ const translations = {
     proPeriod: " / mese",
     proFeature1: "✓ Fino a 3 sedi attive",
     proFeature2: "✓ Suite omnicanale SMS, WhatsApp ed Email",
-    proFeature3: "✓ Laboratorio di test e Sandbox integrato",
+    proFeature3: "✓ Coda di intercettazione e recupero live",
     mostPopular: "Più Popolare",
 
     legalSubtitle: "Legale e Conformità",
@@ -364,7 +364,7 @@ const translations = {
     proPeriod: " / شهرياً",
     proFeature1: "✓ ما يصل إلى 3 مواقع نشطة",
     proFeature2: "✓ مجموعة قنوات الرسائل القصيرة، الواتساب والبريد",
-    proFeature3: "✓ معمل اختبار Sandbox مدمج",
+    proFeature3: "✓ قائمة انتظار الاعتراض والاسترداد المباشر",
     mostPopular: "الأكثر طلباً",
 
     legalSubtitle: "الشؤون القانونية والامتثال",
@@ -440,7 +440,7 @@ const translations = {
     proPeriod: " / مہینہ",
     proFeature1: "✓ 3 فعال مقامات تک",
     proFeature2: "✓ اومنی چینل ایس ایم ایس، واٹس ایپ اور ای میل سوٹ",
-    proFeature3: "✓ بلٹ ان ٹیسٹنگ اینڈ سینڈ باکس لیب",
+    proFeature3: "✓ لائیو فیڈ بیک انٹرسیپٹ اور ریکوری کیو",
     mostPopular: "سب سے زیادہ مقبول",
 
     legalSubtitle: "قانونی اور تعمیل",
@@ -1596,7 +1596,7 @@ const knowledgeArticlesTranslations = {
       id: 16,
       category: 'veterinary',
       title: 'آئٹمائزڈ علاج کے تخمینے اور ER ٹریج ہمدردی',
-      summary: 'ویٹرنری بل کے جھٹکے کو ختم کرنا اور ہنگامی دوروں کے دوران گھبرائے ہوئے پالتو جانوروں کے مالکان کو پرسکون کرنا۔',
+      summary: 'ویٹرنری بل کے جھٹکے کو ختم کرنا اور گھبرائے ہوئے پالتو جانوروں کے مالکان کو پرسکون کرنا۔',
       content: 'تشخیصی ٹیسٹ چلانے سے پہلے ہمیشہ تحریری، آئٹمائزڈ علاج کے تخمینے فراہم کریں۔'
     }
   ]
@@ -1664,6 +1664,18 @@ const isLegacyPlaceholderDetail = (details) => {
   const trimmed = details.trim();
   if (!trimmed) return true;
   return /#8821\b/i.test(trimmed) || /^google business profile #\d+$/i.test(trimmed);
+};
+
+const normalizePlatformIdentifier = (platformKey, rawValue) => {
+  const trimmed = typeof rawValue === 'string' ? rawValue.trim() : '';
+  if (!trimmed) return '';
+  if (platformKey === 'facebook') {
+    const trailingIdMatch = trimmed.match(/\/(\d{6,})\/?(?:[?#].*)?$/);
+    if (trailingIdMatch?.[1]) {
+      return trailingIdMatch[1];
+    }
+  }
+  return trimmed;
 };
 
 const sanitizePlatformEntry = (entry) => {
@@ -1967,12 +1979,6 @@ export default function RevPulsePlatform() {
     return matchesSearch && matchesCategory;
   });
 
-  const [sandboxChannel, setSandboxChannel] = useState('sms');
-  const [sandboxPhone, setSandboxPhone] = useState('+13212763473');
-  const [sandboxReviewRating, setSandboxReviewRating] = useState('1');
-  const [sandboxLog, setSandboxLog] = useState(null);
-  const [isSandboxRunning, setIsSandboxRunning] = useState(false);
-
   const [twilioConfig, setTwilioConfig] = useState({
     accountSid: '',
     authToken: '',
@@ -1984,7 +1990,7 @@ export default function RevPulsePlatform() {
   const [connectingPlatform, setConnectingPlatform] = useState(null);
   const [credentialInput, setCredentialInput] = useState('');
   const [verificationStep, setVerificationStep] = useState('enter_id'); // 'enter_id' | 'enter_code'
-  const [verificationChallenge, setVerificationChallenge] = useState(null); // { code, expiresAt, platformKey, details, emailSent }
+  const [verificationChallenge, setVerificationChallenge] = useState(null);
   const [verificationCodeInput, setVerificationCodeInput] = useState('');
   const [verificationError, setVerificationError] = useState('');
   const [isSendingCode, setIsSendingCode] = useState(false);
@@ -2222,14 +2228,14 @@ export default function RevPulsePlatform() {
   const handleSendVerificationCode = async (e) => {
     e.preventDefault();
     setVerificationError('');
-    const cleaned = credentialInput.trim();
+    const cleaned = normalizePlatformIdentifier(connectingPlatform, credentialInput);
     if (!cleaned || isLegacyPlaceholderDetail(cleaned)) {
       setVerificationError("Please enter a valid Business Page ID or URL.");
       return;
     }
 
-    if (!currentUser?.email) {
-      setVerificationError("Please sign in first so we can email your verification code.");
+    if (!currentUser?.email || !currentUser?.id) {
+      setVerificationError("Please sign in with your account so we can email your code and save your page.");
       return;
     }
 
@@ -2287,31 +2293,32 @@ export default function RevPulsePlatform() {
       return;
     }
 
+    if (!currentUser?.id) {
+      setVerificationError("Your session expired. Please sign in again and retry.");
+      return;
+    }
+
     const verifiedAt = new Date().toISOString();
     const platformKey = verificationChallenge.platformKey;
     const pageId = verificationChallenge.details;
 
-    if (currentUser?.id) {
-      try {
-        const { error } = await supabase
-          .from('channel_connections')
-          .upsert(
-            {
-              user_id: currentUser.id,
-              platform: platformKey,
-              page_id: pageId,
-              status: 'connected',
-              verified_at: verifiedAt,
-              updated_at: verifiedAt
-            },
-            { onConflict: 'user_id,platform' }
-          );
-        if (error) {
-          console.error('Failed to save channel_connections:', error);
-        }
-      } catch (err) {
-        console.error('Error saving channel_connections:', err);
-      }
+    const { error } = await supabase
+      .from('channel_connections')
+      .upsert(
+        {
+          user_id: currentUser.id,
+          platform: platformKey,
+          page_id: pageId,
+          status: 'connected',
+          verified_at: verifiedAt,
+          updated_at: verifiedAt
+        },
+        { onConflict: 'user_id,platform' }
+      );
+
+    if (error) {
+      setVerificationError(`Could not save channel connection: ${error.message}`);
+      return;
     }
 
     persistPlatforms((prev) => ({
@@ -2328,17 +2335,14 @@ export default function RevPulsePlatform() {
 
   const handleDisconnectPlatform = async (platformKey) => {
     if (currentUser?.id) {
-      try {
-        const { error } = await supabase
-          .from('channel_connections')
-          .delete()
-          .eq('user_id', currentUser.id)
-          .eq('platform', platformKey);
-        if (error) {
-          console.error('Failed to delete channel_connections row:', error);
-        }
-      } catch (err) {
-        console.error('Error deleting channel_connections row:', err);
+      const { error } = await supabase
+        .from('channel_connections')
+        .delete()
+        .eq('user_id', currentUser.id)
+        .eq('platform', platformKey);
+      if (error) {
+        alert(`Could not remove channel connection: ${error.message}`);
+        return;
       }
     }
 
@@ -2362,33 +2366,10 @@ export default function RevPulsePlatform() {
     }
   };
 
-  const handleRunSandboxTest = (e) => {
-    e.preventDefault();
-    setIsSandboxRunning(true);
-    setSandboxLog(null);
-
-    setTimeout(() => {
-      setIsSandboxRunning(false);
-      const isNegative = Number(sandboxReviewRating) <= 3;
-      setSandboxLog({
-        status: "SUCCESS (LIVE DISPATCH)",
-        channel: sandboxChannel.toUpperCase(),
-        recipient: sandboxPhone,
-        ratingSimulated: `${sandboxReviewRating} Stars`,
-        timestamp: new Date().toLocaleTimeString(),
-        payload: isNegative
-          ? sandboxChannel === 'sms'
-            ? `[Twilio Sandbox] Intercepted ${sandboxReviewRating}-star feedback → Sent private recovery SMS to ${sandboxPhone}: "Hi! We saw your ${sandboxReviewRating}-star feedback. Our manager wants to resolve this privately. Tap to connect: https://revpulse.tools/resolve/sandbox-token"`
-            : `[WhatsApp Sandbox Template] Intercepted ${sandboxReviewRating}-star feedback → Dispatched #REV_RECOVERY_V2 to ${sandboxPhone} with private manager escalation link.`
-          : `[${sandboxChannel.toUpperCase()} Sandbox] Detected ${sandboxReviewRating}-star positive review → Dispatched thank-you & referral invite to ${sandboxPhone}.`
-      });
-    }, 900);
-  };
-
   const handleSaveTwilioConfig = (e) => {
     e.preventDefault();
     setTwilioConfig(prev => ({ ...prev, isLive: true }));
-    alert("Twilio & WhatsApp API credentials saved! Your workspace is now operating in Live Production Mode.");
+    alert("Twilio & WhatsApp API credentials saved!");
   };
 
   const handleSendChatMessage = (e) => {
@@ -2620,7 +2601,7 @@ export default function RevPulsePlatform() {
             </div>
           </section>
 
-          <section id="sandbox-demo" className="max-w-4xl mx-auto pt-4">
+          <section id="interactive-demo" className="max-w-4xl mx-auto pt-4">
             <div className="bg-gray-900/90 border border-gray-800/80 rounded-3xl p-6 sm:p-8 shadow-2xl relative mt-8">
               <div className="absolute -top-10 left-6 flex items-center space-x-3 bg-gray-900 border border-blue-500/50 px-4 py-2.5 rounded-2xl shadow-2xl z-20">
                 <img
@@ -2814,12 +2795,9 @@ export default function RevPulsePlatform() {
                     ? '7-Day Free Trial Ended'
                     : `Active Free Trial (${daysRemaining} ${daysRemaining === 1 ? 'Day' : 'Days'} Left) — No Card Required`}
                 </span>
-                <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${twilioConfig.isLive ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : 'bg-amber-500/20 text-amber-400 border border-amber-500/30'}`}>
-                  {twilioConfig.isLive ? '🟢 Live Production Mode' : '🟡 Sandbox Testing Mode'}
-                </span>
               </div>
-              <h1 className="text-3xl font-extrabold text-white">Customer & Admin Dashboard</h1>
-              <p className="text-sm text-gray-400 mt-1">Welcome back, {currentUser ? currentUser.email : 'Operator'}.</p>
+              <h1 className="text-3xl font-extrabold text-white">Customer Dashboard</h1>
+              <p className="text-sm text-gray-400 mt-1">Welcome back, {currentUser ? currentUser.email : 'Customer'}.</p>
             </div>
 
             <div className="flex flex-wrap gap-2">
@@ -2829,19 +2807,9 @@ export default function RevPulsePlatform() {
                 📊 Overview
               </button>
               <button
-                onClick={() => setDashboardSubTab('sandbox')}
-                className={`px-4 py-2.5 text-xs font-semibold rounded-xl transition border-none cursor-pointer ${dashboardSubTab === 'sandbox' ? 'bg-purple-600 text-white shadow-lg' : 'bg-gray-800 text-gray-300 hover:text-white'}`}>
-                🧪 Testing & Sandbox Lab
-              </button>
-              <button
-                onClick={() => setDashboardSubTab('trial-lifecycle')}
-                className={`px-4 py-2.5 text-xs font-semibold rounded-xl transition border-none cursor-pointer ${dashboardSubTab === 'trial-lifecycle' ? 'bg-amber-600 text-white shadow-lg' : 'bg-gray-800 text-gray-300 hover:text-white'}`}>
-                📧 Trial & Email Lifecycle
-              </button>
-              <button
                 onClick={() => setDashboardSubTab('settings')}
                 className={`px-4 py-2.5 text-xs font-semibold rounded-xl transition border-none cursor-pointer ${dashboardSubTab === 'settings' ? 'bg-indigo-600 text-white shadow-lg' : 'bg-gray-800 text-gray-300 hover:text-white'}`}>
-                ⚙️ Integrations & Gateway
+                ⚙️ Integrations &amp; Gateway
               </button>
             </div>
           </div>
@@ -2956,7 +2924,7 @@ export default function RevPulsePlatform() {
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <span className="text-xs font-semibold text-purple-400 uppercase tracking-wider">Human-in-the-Loop Command Desk</span>
-                    <h3 className="text-lg font-bold text-white mt-0.5">Live Feedback Intercept & Recovery Queue</h3>
+                    <h3 className="text-lg font-bold text-white mt-0.5">Live Feedback Intercept &amp; Recovery Queue</h3>
                   </div>
                 </div>
 
@@ -3008,7 +2976,7 @@ export default function RevPulsePlatform() {
                             <button
                               onClick={() => handleQueueAction(item.id, 'approve')}
                               className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold rounded-xl border-none cursor-pointer transition">
-                              ✓ Approve & Publish Reply
+                              ✓ Approve &amp; Publish Reply
                             </button>
                             {item.rating <= 3 && (
                               <button
@@ -3093,137 +3061,11 @@ export default function RevPulsePlatform() {
             </div>
           )}
 
-          {dashboardSubTab === 'sandbox' && (
-            <div className="bg-gray-900 border border-purple-500/40 p-8 rounded-3xl space-y-6">
-              <div>
-                <span className="text-xs font-semibold text-purple-400 uppercase tracking-wider">Safe Testing Window</span>
-                <h3 className="text-xl font-bold text-white mt-1">Omnichannel Sandbox & Simulation Lab</h3>
-                <p className="text-xs text-gray-400 mt-1">Test your SMS recovery texts and WhatsApp templates in a sandbox environment.</p>
-              </div>
-
-              <form onSubmit={handleRunSandboxTest} className="grid md:grid-cols-2 gap-6 bg-gray-950 p-6 rounded-2xl border border-gray-800">
-                <div className="space-y-4">
-                  <div>
-                    <label className="block text-xs font-semibold text-gray-400 mb-1">Select Channel to Test</label>
-                    <select
-                      value={sandboxChannel}
-                      onChange={(e) => setSandboxChannel(e.target.value)}
-                      className="w-full bg-gray-900 border border-gray-800 rounded-xl px-4 py-3 text-xs text-white focus:outline-none focus:border-purple-500 cursor-pointer">
-                      <option value="sms">💬 Twilio SMS Recovery Text</option>
-                      <option value="whatsapp">📗 WhatsApp Business Template</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-gray-400 mb-1">Simulated Review Rating</label>
-                    <select
-                      value={sandboxReviewRating}
-                      onChange={(e) => setSandboxReviewRating(e.target.value)}
-                      className="w-full bg-gray-900 border border-gray-800 rounded-xl px-4 py-3 text-xs text-white focus:outline-none focus:border-purple-500 cursor-pointer">
-                      <option value="1">★☆☆☆☆ (1 Star — Urgent Recovery)</option>
-                      <option value="2">★★☆☆☆ (2 Stars — Service Friction)</option>
-                      <option value="3">★★★☆☆ (3 Stars — Mixed Feedback)</option>
-                      <option value="5">★★★★★ (5 Stars — Positive Thank-You)</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-gray-400 mb-1">Test Recipient Phone / SIM</label>
-                    <input
-                      type="text"
-                      value={sandboxPhone}
-                      onChange={(e) => setSandboxPhone(e.target.value)}
-                      className="w-full bg-gray-900 border border-gray-800 rounded-xl px-4 py-3 text-xs text-white focus:outline-none focus:border-purple-500"
-                      required
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={isSandboxRunning}
-                    className="w-full py-3.5 bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold rounded-xl transition shadow-lg border-none cursor-pointer">
-                    {isSandboxRunning ? 'Simulating Dispatch...' : '🧪 Run Sandbox Simulation'}
-                  </button>
-                </div>
-
-                <div className="bg-gray-900 border border-gray-800 rounded-2xl p-6 flex flex-col justify-between">
-                  <div>
-                    <div className="text-xs font-bold text-gray-300 mb-3 uppercase tracking-wider">Sandbox Terminal Log</div>
-                    {sandboxLog ? (
-                      <div className="space-y-3 text-xs font-mono">
-                        <div className="text-emerald-400 font-bold">{sandboxLog.status}</div>
-                        <div className="text-[11px] text-gray-400">
-                          {sandboxLog.channel} • {sandboxLog.ratingSimulated} • {sandboxLog.timestamp}
-                        </div>
-                        <div className="p-3 bg-gray-950 border border-gray-800 rounded-xl text-gray-300 mt-2">
-                          {sandboxLog.payload}
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="text-xs text-gray-500 italic py-12 text-center">
-                        Configure your test parameters on the left and click "Run Sandbox Simulation".
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </form>
-            </div>
-          )}
-
-          {dashboardSubTab === 'trial-lifecycle' && (
-            <div className="bg-gray-900 border border-amber-500/40 p-8 rounded-3xl space-y-6">
-              <div>
-                <span className="text-xs font-semibold text-amber-400 uppercase tracking-wider">Automated Conversion Funnel</span>
-                <h3 className="text-xl font-bold text-white mt-1">7-Day Free Trial & Email Lifecycle Automation</h3>
-                <p className="text-xs text-gray-400 mt-1">Live delivery status for your automated Day 0 welcome, Day 3 check-in, Day 6 extension/subscribe prompt, and Day 7 closure notice.</p>
-              </div>
-
-              <div className="grid md:grid-cols-2 gap-6">
-                <div className="bg-gray-950 p-6 rounded-2xl border border-gray-800 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-white">📧 Day 0: Welcome & Setup Checklist</span>
-                    <span className={`text-[11px] font-semibold ${trialRecord?.day_0_sent_at ? 'text-emerald-400' : 'text-amber-400'}`}>
-                      {trialRecord?.day_0_sent_at ? `Sent ${new Date(trialRecord.day_0_sent_at).toLocaleDateString()}` : 'Scheduled'}
-                    </span>
-                  </div>
-                  <p className="text-xs text-gray-400 leading-relaxed">Confirms 7-day free trial and walks through connecting Google, Facebook, Instagram, Yelp, and Trustpilot pages.</p>
-                </div>
-
-                <div className="bg-gray-950 p-6 rounded-2xl border border-gray-800 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-white">📧 Day 3: Single-Objective Check-In</span>
-                    <span className={`text-[11px] font-semibold ${trialRecord?.day_3_sent_at ? 'text-emerald-400' : 'text-gray-400'}`}>
-                      {trialRecord?.day_3_sent_at ? `Sent ${new Date(trialRecord.day_3_sent_at).toLocaleDateString()}` : 'Sends on Day 3'}
-                    </span>
-                  </div>
-                  <p className="text-xs text-gray-400 leading-relaxed">Asks how they are getting along and if anything is unclear, with a direct link to support@revpulse.tools.</p>
-                </div>
-
-                <div className="bg-gray-950 p-6 rounded-2xl border border-gray-800 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-white">📧 Day 6: 1-Day Warning + Extend / Subscribe</span>
-                    <span className={`text-[11px] font-semibold ${trialRecord?.day_6_sent_at ? 'text-emerald-400' : 'text-gray-400'}`}>
-                      {trialRecord?.day_6_sent_at ? `Sent ${new Date(trialRecord.day_6_sent_at).toLocaleDateString()}` : 'Sends 24h before end'}
-                    </span>
-                  </div>
-                  <p className="text-xs text-gray-400 leading-relaxed">Notifies that 1 day remains and offers a 1-click 3-day extension or immediate plan subscription.</p>
-                </div>
-
-                <div className="bg-gray-950 p-6 rounded-2xl border border-gray-800 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-white">📧 Day 7: Trial Closed ($0 Charged)</span>
-                    <span className={`text-[11px] font-semibold ${trialRecord?.day_7_sent_at ? 'text-emerald-400' : 'text-gray-400'}`}>
-                      {trialRecord?.day_7_sent_at ? `Sent ${new Date(trialRecord.day_7_sent_at).toLocaleDateString()}` : 'Sends at trial end'}
-                    </span>
-                  </div>
-                  <p className="text-xs text-gray-400 leading-relaxed">Confirms trial closure with $0 billed and provides a 1-click reactivation link.</p>
-                </div>
-              </div>
-            </div>
-          )}
-
           {dashboardSubTab === 'settings' && (
             <div className="bg-gray-900 border border-gray-800 p-8 rounded-3xl space-y-6">
               <div>
-                <span className="text-xs font-semibold text-blue-400 uppercase tracking-wider">Production Setup</span>
-                <h3 className="text-xl font-bold text-white mt-1">Twilio & WhatsApp API Gateway Credentials</h3>
+                <span className="text-xs font-semibold text-blue-400 uppercase tracking-wider">Messaging Setup</span>
+                <h3 className="text-xl font-bold text-white mt-1">Twilio &amp; WhatsApp API Gateway Credentials</h3>
               </div>
 
               <form onSubmit={handleSaveTwilioConfig} className="grid md:grid-cols-3 gap-4">
@@ -3476,7 +3318,7 @@ export default function RevPulsePlatform() {
                 <button
                   type="submit"
                   className="w-full py-3.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold rounded-xl border-none cursor-pointer shadow-lg">
-                  ✓ Confirm Code & Connect {activePlatformMeta?.name}
+                  ✓ Confirm Code &amp; Connect {activePlatformMeta?.name}
                 </button>
               </form>
             )}
@@ -3544,7 +3386,7 @@ export default function RevPulsePlatform() {
                   className="w-8 h-8 rounded-lg object-cover border border-blue-400/40 bg-gray-950"
                   onError={(e) => { e.target.onerror = null; e.target.src = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%239333ea'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3C/svg%3E"; }}
                 />
-                <span className="text-sm font-bold text-white">Kaku Assistant & Situation Room</span>
+                <span className="text-sm font-bold text-white">Kaku Assistant &amp; Situation Room</span>
               </div>
               <button onClick={() => setShowSituationRoom(false)} className="text-gray-400 hover:text-white text-sm font-bold px-2.5 py-1 bg-gray-800 rounded-lg border-none cursor-pointer">✕</button>
             </div>
