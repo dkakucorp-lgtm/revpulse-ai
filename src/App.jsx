@@ -1608,28 +1608,28 @@ const platformMetadata = [
     name: 'Google Business Profile',
     badge: 'G',
     badgeBg: 'bg-blue-600/20 text-blue-400 border-blue-500/40',
-    placeholder: 'Place ID or https://g.page/r/your-business-id'
+    placeholder: 'Place ID, Google Maps link, or business name'
   },
   {
     key: 'yelp',
     name: 'Yelp Business Page',
     badge: 'Y',
     badgeBg: 'bg-red-600/20 text-red-400 border-red-500/40',
-    placeholder: 'Business ID or https://www.yelp.com/biz/your-business-name'
+    placeholder: 'Business slug or https://www.yelp.com/biz/your-business-name'
   },
   {
     key: 'facebook',
     name: 'Facebook Business Page',
     badge: 'f',
     badgeBg: 'bg-indigo-600/20 text-indigo-400 border-indigo-500/40',
-    placeholder: 'Page ID (e.g. 10482910492) or https://www.facebook.com/yourpage'
+    placeholder: 'Page ID, @handle, or https://www.facebook.com/yourpage'
   },
   {
     key: 'instagram',
     name: 'Instagram Business',
     badge: 'IG',
     badgeBg: 'bg-pink-600/20 text-pink-400 border-pink-500/40',
-    placeholder: '@yourbusinesshandle or Instagram Business Account ID'
+    placeholder: '@yourbusinesshandle, profile URL, or Business ID'
   },
   {
     key: 'trustpilot',
@@ -1641,11 +1641,11 @@ const platformMetadata = [
 ];
 
 const EMPTY_PLATFORMS = {
-  google: { connected: false, details: '', verifiedAt: null },
-  yelp: { connected: false, details: '', verifiedAt: null },
-  facebook: { connected: false, details: '', verifiedAt: null },
-  instagram: { connected: false, details: '', verifiedAt: null },
-  trustpilot: { connected: false, details: '', verifiedAt: null }
+  google: { connected: false, details: '', pageName: '', rawInput: '', verifiedAt: null },
+  yelp: { connected: false, details: '', pageName: '', rawInput: '', verifiedAt: null },
+  facebook: { connected: false, details: '', pageName: '', rawInput: '', verifiedAt: null },
+  instagram: { connected: false, details: '', pageName: '', rawInput: '', verifiedAt: null },
+  trustpilot: { connected: false, details: '', pageName: '', rawInput: '', verifiedAt: null }
 };
 
 const createEmptyPlatforms = () => ({
@@ -1666,29 +1666,19 @@ const isLegacyPlaceholderDetail = (details) => {
   return /#8821\b/i.test(trimmed) || /^google business profile #\d+$/i.test(trimmed);
 };
 
-const normalizePlatformIdentifier = (platformKey, rawValue) => {
-  const trimmed = typeof rawValue === 'string' ? rawValue.trim() : '';
-  if (!trimmed) return '';
-  if (platformKey === 'facebook') {
-    const trailingIdMatch = trimmed.match(/\/(\d{6,})\/?(?:[?#].*)?$/);
-    if (trailingIdMatch?.[1]) {
-      return trailingIdMatch[1];
-    }
-  }
-  return trimmed;
-};
-
 const sanitizePlatformEntry = (entry) => {
   if (!entry || typeof entry !== 'object') {
-    return { connected: false, details: '', verifiedAt: null };
+    return { connected: false, details: '', pageName: '', rawInput: '', verifiedAt: null };
   }
   const details = typeof entry.details === 'string' ? entry.details.trim() : '';
   if (!entry.connected || isLegacyPlaceholderDetail(details)) {
-    return { connected: false, details: '', verifiedAt: null };
+    return { connected: false, details: '', pageName: '', rawInput: '', verifiedAt: null };
   }
   return {
     connected: true,
     details,
+    pageName: typeof entry.pageName === 'string' && entry.pageName.trim() ? entry.pageName.trim() : details,
+    rawInput: typeof entry.rawInput === 'string' && entry.rawInput.trim() ? entry.rawInput.trim() : details,
     verifiedAt: entry.verifiedAt || null
   };
 };
@@ -1986,7 +1976,7 @@ export default function RevPulsePlatform() {
     isLive: false
   });
 
-  // Two-step Page ID -> 6-digit Email Verification Code state
+  // Two-step Auto-Resolve -> 6-digit Email Verification Code state
   const [connectingPlatform, setConnectingPlatform] = useState(null);
   const [credentialInput, setCredentialInput] = useState('');
   const [verificationStep, setVerificationStep] = useState('enter_id'); // 'enter_id' | 'enter_code'
@@ -2091,7 +2081,7 @@ export default function RevPulsePlatform() {
       try {
         const { data, error } = await supabase
           .from('channel_connections')
-          .select('platform, page_id, verified_at, status')
+          .select('platform, page_id, page_name, raw_input, verified_at, status')
           .eq('user_id', currentUser.id);
 
         if (!error && Array.isArray(data) && isMounted && data.length > 0) {
@@ -2104,9 +2094,11 @@ export default function RevPulsePlatform() {
                   ? {
                       connected: true,
                       details: row.page_id,
+                      pageName: row.page_name || row.page_id,
+                      rawInput: row.raw_input || row.page_id,
                       verifiedAt: row.verified_at || prev[row.platform]?.verifiedAt || null
                     }
-                  : { connected: false, details: '', verifiedAt: null };
+                  : { connected: false, details: '', pageName: '', rawInput: '', verifiedAt: null };
               }
             }
             try {
@@ -2218,7 +2210,8 @@ export default function RevPulsePlatform() {
 
   const handleOpenPlatformConnect = (platformKey) => {
     setConnectingPlatform(platformKey);
-    setCredentialInput(connectedPlatforms[platformKey]?.details || '');
+    const existing = connectedPlatforms[platformKey];
+    setCredentialInput(existing?.rawInput || existing?.details || '');
     setVerificationStep('enter_id');
     setVerificationChallenge(null);
     setVerificationCodeInput('');
@@ -2228,9 +2221,9 @@ export default function RevPulsePlatform() {
   const handleSendVerificationCode = async (e) => {
     e.preventDefault();
     setVerificationError('');
-    const cleaned = normalizePlatformIdentifier(connectingPlatform, credentialInput);
-    if (!cleaned || isLegacyPlaceholderDetail(cleaned)) {
-      setVerificationError("Please enter a valid Business Page ID or URL.");
+    const rawTrimmed = credentialInput.trim();
+    if (!rawTrimmed || isLegacyPlaceholderDetail(rawTrimmed)) {
+      setVerificationError("Please enter a valid Business Page ID, @handle, or URL.");
       return;
     }
 
@@ -2240,6 +2233,42 @@ export default function RevPulsePlatform() {
     }
 
     setIsSendingCode(true);
+
+    // 1. Resolve any format (URL, @handle, slug, or ID) to canonical ID via Edge Function
+    let canonicalPageId = rawTrimmed;
+    let resolvedPageName = rawTrimmed;
+    let resolvedRawInput = rawTrimmed;
+
+    try {
+      const { data: resolvedData, error: resolveError } = await supabase.functions.invoke('resolve-channel', {
+        body: { platform: connectingPlatform, input: rawTrimmed }
+      });
+
+      if (resolveError) {
+        setIsSendingCode(false);
+        setVerificationError(resolveError.message || "Could not validate that business page link.");
+        return;
+      }
+
+      if (resolvedData && resolvedData.ok === false) {
+        setIsSendingCode(false);
+        setVerificationError(resolvedData.error || "Could not recognize that business page.");
+        return;
+      }
+
+      if (resolvedData?.page_id) {
+        canonicalPageId = String(resolvedData.page_id).trim();
+        resolvedPageName = resolvedData.page_name ? String(resolvedData.page_name).trim() : canonicalPageId;
+        resolvedRawInput = resolvedData.raw_input ? String(resolvedData.raw_input).trim() : rawTrimmed;
+      }
+    } catch (_resolveErr) {
+      // Fallback if resolve-channel is unreachable: proceed with trimmed input
+      canonicalPageId = rawTrimmed;
+      resolvedPageName = rawTrimmed;
+      resolvedRawInput = rawTrimmed;
+    }
+
+    // 2. Generate 6-digit verification code and send via email
     const generatedCode = String(Math.floor(100000 + Math.random() * 900000));
     const expiresAt = Date.now() + 10 * 60 * 1000;
     const platMeta = platformMetadata.find((p) => p.key === connectingPlatform);
@@ -2251,7 +2280,7 @@ export default function RevPulsePlatform() {
           email: currentUser.email,
           platformKey: connectingPlatform,
           platformName: platMeta?.name || connectingPlatform,
-          pageIdentifier: cleaned,
+          pageIdentifier: `${resolvedPageName} (${canonicalPageId})`,
           code: generatedCode
         }
       });
@@ -2267,7 +2296,9 @@ export default function RevPulsePlatform() {
       code: generatedCode,
       expiresAt,
       platformKey: connectingPlatform,
-      details: cleaned,
+      details: canonicalPageId,
+      pageName: resolvedPageName,
+      rawInput: resolvedRawInput,
       emailSent
     });
     setVerificationCodeInput('');
@@ -2301,6 +2332,8 @@ export default function RevPulsePlatform() {
     const verifiedAt = new Date().toISOString();
     const platformKey = verificationChallenge.platformKey;
     const pageId = verificationChallenge.details;
+    const pageName = verificationChallenge.pageName || pageId;
+    const rawInput = verificationChallenge.rawInput || pageId;
 
     const { error } = await supabase
       .from('channel_connections')
@@ -2309,6 +2342,8 @@ export default function RevPulsePlatform() {
           user_id: currentUser.id,
           platform: platformKey,
           page_id: pageId,
+          page_name: pageName,
+          raw_input: rawInput,
           status: 'connected',
           verified_at: verifiedAt,
           updated_at: verifiedAt
@@ -2326,6 +2361,8 @@ export default function RevPulsePlatform() {
       [platformKey]: {
         connected: true,
         details: pageId,
+        pageName,
+        rawInput,
         verifiedAt
       }
     }));
@@ -2348,7 +2385,7 @@ export default function RevPulsePlatform() {
 
     persistPlatforms((prev) => ({
       ...prev,
-      [platformKey]: { connected: false, details: '', verifiedAt: null }
+      [platformKey]: { connected: false, details: '', pageName: '', rawInput: '', verifiedAt: null }
     }));
   };
 
@@ -3220,7 +3257,7 @@ export default function RevPulsePlatform() {
             <div>
               <h3 className="text-xl font-bold text-white mb-1">Connect Business Profiles</h3>
               <p className="text-xs text-gray-400">
-                Enter your Page ID or business profile URL, then verify with the 6-digit code sent to{' '}
+                Paste any page URL, @handle, or ID — we auto-detect the profile and send a 6-digit code to{' '}
                 <strong className="text-gray-200">{currentUser?.email || 'your email'}</strong>.
               </p>
             </div>
@@ -3229,7 +3266,7 @@ export default function RevPulsePlatform() {
               <form onSubmit={handleSendVerificationCode} className="space-y-4">
                 <div>
                   <label className="block text-xs font-semibold text-gray-300 mb-1.5">
-                    Step 1 of 2 — {activePlatformMeta?.name} Page ID or URL
+                    Step 1 of 2 — {activePlatformMeta?.name} URL, @Handle, or ID
                   </label>
                   <input
                     type="text"
@@ -3258,7 +3295,7 @@ export default function RevPulsePlatform() {
                     type="submit"
                     disabled={isSendingCode}
                     className="flex-1 py-3 bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold rounded-xl border-none cursor-pointer shadow-lg">
-                    {isSendingCode ? 'Sending Code...' : 'Send Email Verification Code →'}
+                    {isSendingCode ? 'Detecting Profile & Sending Code...' : 'Send Email Verification Code →'}
                   </button>
                 </div>
               </form>
@@ -3270,10 +3307,13 @@ export default function RevPulsePlatform() {
                   <div className="text-xs font-bold text-blue-300">
                     Step 2 of 2 — Check {currentUser?.email}
                   </div>
+                  <p className="mt-1 text-xs text-emerald-300">
+                    Matched profile: <strong>{verificationChallenge.pageName}</strong> (ID: <code>{verificationChallenge.details}</code>)
+                  </p>
                   <p className="text-[11px] text-gray-300 leading-relaxed">
                     {verificationChallenge.emailSent
-                      ? `We emailed a 6-digit verification code to ${currentUser?.email} to confirm ownership of ${verificationChallenge.details}.`
-                      : `Email delivery fallback active — use verification code ${verificationChallenge.code} below to complete linking ${verificationChallenge.details}.`}
+                      ? `We emailed a 6-digit verification code to ${currentUser?.email} to confirm ownership of ${verificationChallenge.rawInput}.`
+                      : `Email delivery fallback active — use verification code ${verificationChallenge.code} below to complete linking ${verificationChallenge.rawInput}.`}
                   </p>
                 </div>
 
@@ -3343,7 +3383,9 @@ export default function RevPulsePlatform() {
                             )}
                           </div>
                           <div className="text-[11px] text-gray-400 truncate">
-                            {status?.connected ? status.details : 'Not connected yet'}
+                            {status?.connected
+                              ? `${status.pageName || status.details} (${status.details})`
+                              : 'Not connected yet'}
                           </div>
                         </div>
                       </div>
