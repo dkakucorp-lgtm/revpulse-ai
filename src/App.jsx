@@ -2069,14 +2069,52 @@ export default function RevPulsePlatform() {
   useEffect(() => {
     const { platforms, hadLegacyData } = readUserPlatforms(currentUser);
     setConnectedPlatforms(platforms);
-    if (currentUser?.id) {
-      try {
-        localStorage.setItem(getPlatformStorageKey(currentUser.id), JSON.stringify(platforms));
-      } catch (_e) {}
-      if (hadLegacyData) {
-        supabase.auth.updateUser({ data: { connected_platforms: platforms } }).catch(() => {});
-      }
+
+    if (!currentUser?.id) return;
+
+    try {
+      localStorage.setItem(getPlatformStorageKey(currentUser.id), JSON.stringify(platforms));
+    } catch (_e) {}
+
+    if (hadLegacyData) {
+      supabase.auth.updateUser({ data: { connected_platforms: platforms } }).catch(() => {});
     }
+
+    let isMounted = true;
+    (async () => {
+      try {
+        const { data, error } = await supabase
+          .from('channel_connections')
+          .select('platform, page_id, verified_at, status')
+          .eq('user_id', currentUser.id);
+
+        if (!error && Array.isArray(data) && isMounted && data.length > 0) {
+          setConnectedPlatforms((prev) => {
+            const merged = { ...prev };
+            for (const row of data) {
+              if (row?.platform && merged[row.platform] !== undefined) {
+                const isActive = row.status !== 'disconnected' && Boolean(row.page_id);
+                merged[row.platform] = isActive
+                  ? {
+                      connected: true,
+                      details: row.page_id,
+                      verifiedAt: row.verified_at || prev[row.platform]?.verifiedAt || null
+                    }
+                  : { connected: false, details: '', verifiedAt: null };
+              }
+            }
+            try {
+              localStorage.setItem(getPlatformStorageKey(currentUser.id), JSON.stringify(merged));
+            } catch (_e) {}
+            return merged;
+          });
+        }
+      } catch (_e) {}
+    })();
+
+    return () => {
+      isMounted = false;
+    };
   }, [currentUser?.id, currentUser?.user_metadata?.connected_platforms]);
 
   const persistPlatforms = (updater) => {
@@ -2230,7 +2268,7 @@ export default function RevPulsePlatform() {
     setVerificationStep('enter_code');
   };
 
-  const handleVerifyCodeAndLink = (e) => {
+  const handleVerifyCodeAndLink = async (e) => {
     e.preventDefault();
     setVerificationError('');
     if (!verificationChallenge) {
@@ -2250,11 +2288,37 @@ export default function RevPulsePlatform() {
     }
 
     const verifiedAt = new Date().toISOString();
+    const platformKey = verificationChallenge.platformKey;
+    const pageId = verificationChallenge.details;
+
+    if (currentUser?.id) {
+      try {
+        const { error } = await supabase
+          .from('channel_connections')
+          .upsert(
+            {
+              user_id: currentUser.id,
+              platform: platformKey,
+              page_id: pageId,
+              status: 'connected',
+              verified_at: verifiedAt,
+              updated_at: verifiedAt
+            },
+            { onConflict: 'user_id,platform' }
+          );
+        if (error) {
+          console.error('Failed to save channel_connections:', error);
+        }
+      } catch (err) {
+        console.error('Error saving channel_connections:', err);
+      }
+    }
+
     persistPlatforms((prev) => ({
       ...prev,
-      [verificationChallenge.platformKey]: {
+      [platformKey]: {
         connected: true,
-        details: verificationChallenge.details,
+        details: pageId,
         verifiedAt
       }
     }));
@@ -2262,7 +2326,22 @@ export default function RevPulsePlatform() {
     resetConnectWizard();
   };
 
-  const handleDisconnectPlatform = (platformKey) => {
+  const handleDisconnectPlatform = async (platformKey) => {
+    if (currentUser?.id) {
+      try {
+        const { error } = await supabase
+          .from('channel_connections')
+          .delete()
+          .eq('user_id', currentUser.id)
+          .eq('platform', platformKey);
+        if (error) {
+          console.error('Failed to delete channel_connections row:', error);
+        }
+      } catch (err) {
+        console.error('Error deleting channel_connections row:', err);
+      }
+    }
+
     persistPlatforms((prev) => ({
       ...prev,
       [platformKey]: { connected: false, details: '', verifiedAt: null }
