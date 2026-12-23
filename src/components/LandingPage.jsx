@@ -336,7 +336,7 @@ export default function LandingPage() {
             <a href="/manual" className="hover:text-white transition">User Manual</a>
             <a href="/privacy" className="hover:text-white transition">Privacy Policy</a>
             <a href="/terms" className="hover:text-white transition">Terms of Service</a>
-            <a href="mailto:support@revpulse.tools" className="text-indigo-400 hover:text-indigo-300 transition font-semibold">support@revpulse.tools</a>
+            <a href="mailto:revpulsetools@gmail.com" className="text-indigo-400 hover:text-indigo-300 transition font-semibold">revpulsetools@gmail.com</a>
           </div>
         </div>
       </footer>

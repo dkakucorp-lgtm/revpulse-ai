@@ -66,7 +66,7 @@ export default function TermsOfService() {
               For questions regarding these Terms of Service or billing assistance, please reach out to our team:
             </p>
             <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 inline-block text-indigo-400 font-medium">
-              support@revpulse.tools
+              revpulsetools@gmail.com
             </div>
           </section>
         </div>

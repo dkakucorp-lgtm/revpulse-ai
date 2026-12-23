@@ -72,7 +72,7 @@ export default function PrivacyPolicy() {
               You have the right to access, export, or delete your account information at any time. For privacy requests or questions regarding data handling, contact us directly at:
             </p>
             <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 inline-block text-indigo-400 font-medium">
-              support@revpulse.tools
+              revpulsetools@gmail.com
             </div>
           </section>
         </div>
