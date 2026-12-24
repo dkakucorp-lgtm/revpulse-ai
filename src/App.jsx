@@ -804,7 +804,7 @@ export default function RevPulsePlatform() {
         if (replyErr || replyRes?.error) throw new Error(replyErr?.message || replyRes?.error || 'Instagram reply failed');
       } else if (actionType === 'reply' && (String(item.platform || '').toLowerCase().includes('facebook') || String(item.platform || '').toLowerCase().includes('messenger'))) {
         if (!item.isDm && !item.externalId) throw new Error('Missing Facebook comment_id on this review row.');
-        const isFbDm = item.isDm || String(item.customer || '').toLowerCase().includes('messenger user');
+        const isFbDm = String(item.externalId || '').startsWith('m_') || String(item.customer || '').toLowerCase().includes('messenger user');
         const cleanRecipientId =
           String(item.customer || '').match(/\d{10,}/)?.[0] ||
           String(item.externalId || '').match(/\d{10,}/)?.[0] ||
