@@ -18,8 +18,6 @@ const DEFAULT_PRIVATE_ESCALATION_PROMPT =
 const STATUS_TABS = [
   { id: 'pending', label: 'Pending' },
   { id: 'replied', label: 'Replied' },
-  { id: 'escalated', label: 'Escalated' },
-  { id: 'all', label: 'All' },
 ];
 
 const translations = {
@@ -360,12 +358,11 @@ const readUserPlatforms = (user) => {
   return { platforms: base, hadLegacyData };
 };
 
-const normalizeStatus = (status) => {
-  if (!status || status === 'pending') return 'pending';
+// Map everything into the 2 simplified folders: 'pending' or 'replied' (plus 'archived' excluded from folders)
+const getFolder = (status) => {
   if (status === 'resolved' || status === 'replied' || status === 'approved') return 'replied';
-  if (status === 'escalated' || status === 'recovered') return 'escalated';
   if (status === 'archived') return 'archived';
-  return 'pending';
+  return 'pending'; // includes 'pending', 'escalated', 'recovered' so nothing is ever hidden
 };
 
 export default function RevPulsePlatform() {
@@ -555,7 +552,7 @@ export default function RevPulsePlatform() {
       time: row.created_at ? new Date(row.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Live',
       text: row.review_text || '',
       aiDraft: row.ai_private_draft || '',
-      status: normalizeStatus(row.status),
+      rawStatus: row.status || 'pending',
       isLiveDb: true
     });
 
@@ -710,11 +707,8 @@ export default function RevPulsePlatform() {
   };
 
   const connectedPlatformList = platformMetadata.filter((p) => connectedPlatforms[p.key]?.connected);
-  const pendingFeedbackCount = feedbackQueue.filter((item) => normalizeStatus(item.status) === 'pending').length;
-  const filteredFeedbackQueue = feedbackQueue.filter((item) => {
-    if (statusFilter === 'all') return true;
-    return normalizeStatus(item.status) === statusFilter;
-  });
+  const pendingFeedbackCount = feedbackQueue.filter((item) => getFolder(item.rawStatus) === 'pending').length;
+  const filteredFeedbackQueue = feedbackQueue.filter((item) => getFolder(item.rawStatus) === statusFilter);
   const daysRemaining = trialRecord?.trial_ends_at ? Math.max(0, Math.ceil((new Date(trialRecord.trial_ends_at).getTime() - Date.now()) / (1000 * 60 * 60 * 24))) : 7;
 
   const handleGenerateResponse = () => {
@@ -857,14 +851,14 @@ export default function RevPulsePlatform() {
       setFeedbackQueue((prev) =>
         prev.map((row) =>
           row.id === item.id
-            ? { ...row, status: nextStatus, aiDraft: actionType !== 'dismiss' ? nextDraft : row.aiDraft }
+            ? { ...row, rawStatus: nextStatus, aiDraft: actionType !== 'dismiss' ? nextDraft : row.aiDraft }
             : row
         )
       );
 
-      if (actionType === 'reply') showToast(`Reply saved for ${item.customer}.`);
-      else if (actionType === 'escalate') showToast('Moved to Escalated for team email follow-up.');
-      else showToast('Item archived.');
+      if (actionType === 'reply') showToast(`Reply saved and moved to Replied.`);
+      else if (actionType === 'escalate') showToast('Flagged for email follow-up in Pending.');
+      else showToast('Item dismissed.');
     } catch (err) {
       showToast(`Could not update item: ${err.message}`, 'error');
     } finally {
@@ -1086,9 +1080,10 @@ export default function RevPulsePlatform() {
                 <button onClick={() => { resetConnectWizard(); setShowConnectModal(true); }} className="px-4 py-2 bg-purple-600 text-white text-xs font-semibold rounded-xl border-none cursor-pointer">Connect Business Pages</button>
               </div>
 
+              {/* Simplified 2-Folder Tabs */}
               <div className="flex flex-wrap gap-2">
                 {STATUS_TABS.map((tab) => {
-                  const count = tab.id === 'all' ? feedbackQueue.length : feedbackQueue.filter((item) => normalizeStatus(item.status) === tab.id).length;
+                  const count = feedbackQueue.filter((item) => getFolder(item.rawStatus) === tab.id).length;
                   return (
                     <button
                       key={tab.id}
@@ -1102,46 +1097,58 @@ export default function RevPulsePlatform() {
               </div>
 
               <div className="space-y-3">
-                {filteredFeedbackQueue.map((item) => {
-                  const normStatus = normalizeStatus(item.status);
-                  const isOutOfScope = !item.aiDraft?.trim();
-                  const currentDraft = drafts[item.id] ?? DEFAULT_PUBLIC_HANDOFF;
-                  const isBusy = busyQueueId === item.id;
+                {filteredFeedbackQueue.length === 0 ? (
+                  <div className="bg-gray-900/50 border border-gray-800 rounded-2xl p-8 text-center text-xs text-gray-400">
+                    No messages in {statusFilter === 'pending' ? 'Pending' : 'Replied'}.
+                  </div>
+                ) : (
+                  filteredFeedbackQueue.map((item) => {
+                    const folder = getFolder(item.rawStatus);
+                    const isNonTrade = !item.aiDraft?.trim();
+                    const isFlaggedEmail = item.rawStatus === 'escalated' || item.rawStatus === 'recovered';
+                    const currentDraft = drafts[item.id] ?? DEFAULT_PUBLIC_HANDOFF;
+                    const isBusy = busyQueueId === item.id;
 
-                  return (
-                    <div key={item.id} className="bg-gray-900 border border-gray-800 p-5 rounded-2xl space-y-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                        <div className="font-bold text-white">
-                          {item.platform} · {item.customer}
-                          <span className={`ml-2 px-2 py-0.5 rounded-full text-[10px] uppercase border ${isOutOfScope ? 'bg-amber-950/60 text-amber-300 border-amber-800' : 'bg-blue-950/60 text-blue-300 border-blue-800'}`}>
-                            {isOutOfScope ? 'Out of Scope' : 'FAQ Match'}
-                          </span>
+                    return (
+                      <div key={item.id} className="bg-gray-900 border border-gray-800 p-5 rounded-2xl space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <div className="flex flex-wrap items-center gap-2 font-bold text-white">
+                            <span>{item.platform} · {item.customer}</span>
+                            {isNonTrade && (
+                              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-amber-950/60 text-amber-300 border border-amber-800">
+                                Question is non-trade related
+                              </span>
+                            )}
+                            {isFlaggedEmail && folder === 'pending' && (
+                              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-purple-950/70 text-purple-300 border border-purple-700">
+                                Needs Email Follow-up
+                              </span>
+                            )}
+                          </div>
+                          <span className="text-gray-400 uppercase">{folder}</span>
                         </div>
-                        <span className="text-gray-400 uppercase">{normStatus}</span>
-                      </div>
-                      <p className="text-xs text-gray-200 bg-gray-950 border border-gray-800 p-3 rounded-xl">"{item.text}"</p>
-                      <div className="bg-blue-950/20 border border-blue-900/40 p-3 rounded-xl space-y-1.5">
-                        <div className="text-[10px] font-bold uppercase tracking-wider text-blue-300">Suggested Response (Editable)</div>
-                        <textarea
-                          rows={2}
-                          value={currentDraft}
-                          onChange={(e) => setDrafts((prev) => ({ ...prev, [item.id]: e.target.value }))}
-                          disabled={isBusy}
-                          className="w-full bg-gray-950 border border-gray-800 rounded-xl p-2.5 text-xs text-gray-100"
-                        />
-                      </div>
-                      <div className="flex flex-wrap gap-2">
-                        {normStatus !== 'archived' && (
+                        <p className="text-xs text-gray-200 bg-gray-950 border border-gray-800 p-3 rounded-xl">"{item.text}"</p>
+                        <div className="bg-blue-950/20 border border-blue-900/40 p-3 rounded-xl space-y-1.5">
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-blue-300">Suggested Response (Editable)</div>
+                          <textarea
+                            rows={2}
+                            value={currentDraft}
+                            onChange={(e) => setDrafts((prev) => ({ ...prev, [item.id]: e.target.value }))}
+                            disabled={isBusy}
+                            className="w-full bg-gray-950 border border-gray-800 rounded-xl p-2.5 text-xs text-gray-100"
+                          />
+                        </div>
+                        <div className="flex flex-wrap gap-2">
                           <button onClick={() => handleQueueAction(item, 'dismiss')} disabled={isBusy} className="px-3 py-1.5 bg-gray-800 text-gray-300 text-xs rounded-xl border-none cursor-pointer">Dismiss</button>
-                        )}
-                        {normStatus !== 'escalated' && (
-                          <button onClick={() => handleQueueAction(item, 'escalate')} disabled={isBusy} className="px-3 py-1.5 bg-purple-600 text-white text-xs rounded-xl border-none cursor-pointer">Escalate to Email</button>
-                        )}
-                        <button onClick={() => handleQueueAction(item, 'reply')} disabled={isBusy || !currentDraft.trim()} className="px-4 py-1.5 bg-emerald-600 text-white text-xs rounded-xl border-none cursor-pointer">Send Reply</button>
+                          {folder === 'pending' && !isFlaggedEmail && (
+                            <button onClick={() => handleQueueAction(item, 'escalate')} disabled={isBusy} className="px-3 py-1.5 bg-purple-600 text-white text-xs rounded-xl border-none cursor-pointer">Escalate to Email</button>
+                          )}
+                          <button onClick={() => handleQueueAction(item, 'reply')} disabled={isBusy || !currentDraft.trim()} className="px-4 py-1.5 bg-emerald-600 text-white text-xs rounded-xl border-none cursor-pointer">Send Reply</button>
+                        </div>
                       </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })
+                )}
               </div>
               <div className="bg-gray-900 border border-gray-800 p-6 rounded-3xl">
                 <h3 className="text-base font-bold text-white mb-3">14-Day Conversion Funnel</h3>
