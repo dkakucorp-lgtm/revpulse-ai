@@ -8,6 +8,20 @@ import slide2Img from './slide2.png';
 import slide3Img from './slide3.png';
 import slide4Img from './slide4.png';
 
+// Standard SOP (RP-SOP-001) Copy Templates
+const DEFAULT_PUBLIC_HANDOFF =
+  "Great question! Since this is outside our usual topics, we've sent you a quick DM so our team can give you an accurate answer.";
+
+const DEFAULT_PRIVATE_ESCALATION_PROMPT =
+  "Thanks for asking! It looks like this falls outside our usual product/service topics, so we'd love to pass it to our team for a proper answer. Would you like us to send your message straight to them? (Yes / No)";
+
+const STATUS_TABS = [
+  { id: 'pending', label: 'Pending' },
+  { id: 'replied', label: 'Replied' },
+  { id: 'escalated', label: 'Escalated' },
+  { id: 'all', label: 'All' },
+];
+
 const translations = {
   en: {
     overview: "Overview",
@@ -346,6 +360,14 @@ const readUserPlatforms = (user) => {
   return { platforms: base, hadLegacyData };
 };
 
+const normalizeStatus = (status) => {
+  if (!status || status === 'pending') return 'pending';
+  if (status === 'resolved' || status === 'replied' || status === 'approved') return 'replied';
+  if (status === 'escalated' || status === 'recovered') return 'escalated';
+  if (status === 'archived') return 'archived';
+  return 'pending';
+};
+
 export default function RevPulsePlatform() {
   const [activeTab, setActiveTab] = useState('landing');
   const [selectedVertical, setSelectedVertical] = useState('hvac');
@@ -358,6 +380,10 @@ export default function RevPulsePlatform() {
   const [showSituationRoom, setShowSituationRoom] = useState(false);
   const [showConnectModal, setShowConnectModal] = useState(false);
   const [dashboardSubTab, setDashboardSubTab] = useState('overview');
+  const [statusFilter, setStatusFilter] = useState('pending');
+  const [drafts, setDrafts] = useState({});
+  const [busyQueueId, setBusyQueueId] = useState(null);
+  const [toast, setToast] = useState(null);
   const [funnelData, setFunnelData] = useState([]);
   const [funnelLoading, setFunnelLoading] = useState(false);
   const [currentUser, setCurrentUser] = useState(null);
@@ -394,6 +420,11 @@ export default function RevPulsePlatform() {
     typeof window !== 'undefined' &&
     (window.location.pathname.startsWith('/admin') ||
       new URLSearchParams(window.location.search).get('admin') === '1');
+
+  const showToast = (message, type = 'success') => {
+    setToast({ message, type });
+    setTimeout(() => setToast(null), 3500);
+  };
 
   useEffect(() => {
     if (isAdminRoute) return;
@@ -473,6 +504,7 @@ export default function RevPulsePlatform() {
       } else {
         setTrialRecord(null);
         setFeedbackQueue([]);
+        setDrafts({});
         setFunnelData([]);
         setConnectedPlatforms(createEmptyPlatforms());
       }
@@ -510,31 +542,47 @@ export default function RevPulsePlatform() {
   useEffect(() => {
     if (isAdminRoute || !currentUser?.id) {
       setFeedbackQueue([]);
+      setDrafts({});
       return;
     }
     let isMounted = true;
     const mapRow = (row) => ({
       id: row.id,
-      platform: row.platform || 'Facebook Business Page',
+      platform: row.platform || 'Channel',
       customer: row.reviewer_name || 'Customer',
       rating: row.rating || 3,
       vertical: row.location_id || 'General Inquiry',
       time: row.created_at ? new Date(row.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Live',
       text: row.review_text || '',
-      aiDraft: row.ai_private_draft || 'Hello! Thank you for reaching out. Our team is reviewing your inquiry.',
-      status: row.status || 'pending',
+      aiDraft: row.ai_private_draft || '',
+      status: normalizeStatus(row.status),
       isLiveDb: true
     });
 
     supabase.from('reviews').select('*').eq('user_id', currentUser.id).order('created_at', { ascending: false }).limit(25)
       .then(({ data, error }) => {
-        if (!error && Array.isArray(data) && isMounted) setFeedbackQueue(data.map(mapRow));
+        if (!error && Array.isArray(data) && isMounted) {
+          const mapped = data.map(mapRow);
+          setFeedbackQueue(mapped);
+          const nextDrafts = {};
+          mapped.forEach((item) => {
+            nextDrafts[item.id] = item.aiDraft?.trim() ? item.aiDraft : DEFAULT_PUBLIC_HANDOFF;
+          });
+          setDrafts(nextDrafts);
+        }
       });
 
     const channel = supabase
       .channel(`public:reviews:user:${currentUser.id}`)
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'reviews', filter: `user_id=eq.${currentUser.id}` }, (payload) => {
-        if (payload?.new && isMounted) setFeedbackQueue((prev) => [mapRow(payload.new), ...prev]);
+        if (payload?.new && isMounted) {
+          const mapped = mapRow(payload.new);
+          setFeedbackQueue((prev) => [mapped, ...prev]);
+          setDrafts((prev) => ({
+            ...prev,
+            [mapped.id]: mapped.aiDraft?.trim() ? mapped.aiDraft : DEFAULT_PUBLIC_HANDOFF
+          }));
+        }
       })
       .subscribe();
 
@@ -624,6 +672,7 @@ export default function RevPulsePlatform() {
     setCurrentUser(null);
     setTrialRecord(null);
     setFeedbackQueue([]);
+    setDrafts({});
     setFunnelData([]);
     setConnectedPlatforms(createEmptyPlatforms());
     resetConnectWizard();
@@ -642,7 +691,7 @@ export default function RevPulsePlatform() {
     setTrialActionLoading(false);
     if (!error && data) {
       setTrialRecord(data);
-      alert(`Trial extended by 3 days! New end date: ${newEnd.toLocaleDateString()}.`);
+      showToast(`Trial extended by 3 days! New end date: ${newEnd.toLocaleDateString()}.`);
     }
   };
 
@@ -656,12 +705,16 @@ export default function RevPulsePlatform() {
     setTrialActionLoading(false);
     if (!error && data) {
       setTrialRecord(data);
-      alert('Your free trial has been cancelled.');
+      showToast('Your free trial has been cancelled.');
     }
   };
 
   const connectedPlatformList = platformMetadata.filter((p) => connectedPlatforms[p.key]?.connected);
-  const pendingFeedbackCount = feedbackQueue.filter((item) => item.status === 'pending').length;
+  const pendingFeedbackCount = feedbackQueue.filter((item) => normalizeStatus(item.status) === 'pending').length;
+  const filteredFeedbackQueue = feedbackQueue.filter((item) => {
+    if (statusFilter === 'all') return true;
+    return normalizeStatus(item.status) === statusFilter;
+  });
   const daysRemaining = trialRecord?.trial_ends_at ? Math.max(0, Math.ceil((new Date(trialRecord.trial_ends_at).getTime() - Date.now()) / (1000 * 60 * 60 * 24))) : 7;
 
   const handleGenerateResponse = () => {
@@ -671,7 +724,7 @@ export default function RevPulsePlatform() {
 
   const handleAuthSubmit = async (e) => {
     e.preventDefault();
-    if (!email || !password) return alert('Please enter both email and password.');
+    if (!email || !password) return showToast('Please enter both email and password.', 'error');
     try {
       if (authMode === 'signup') {
         const { data, error } = await supabase.auth.signUp({ email, password });
@@ -682,7 +735,7 @@ export default function RevPulsePlatform() {
           setShowAuthModal(false);
           setActiveTab('dashboard');
         } else {
-          alert(`Account created! Check ${email} to confirm.`);
+          showToast(`Account created! Check ${email} to confirm.`);
           setAuthMode('signin');
         }
       } else {
@@ -694,7 +747,7 @@ export default function RevPulsePlatform() {
         setActiveTab('dashboard');
       }
     } catch (err) {
-      alert(`Authentication Error: ${err.message}`);
+      showToast(`Authentication Error: ${err.message}`, 'error');
     }
   };
 
@@ -783,21 +836,46 @@ export default function RevPulsePlatform() {
   const handleDisconnectPlatform = async (platformKey) => {
     if (currentUser?.id) {
       const { error } = await supabase.from('channel_connections').delete().eq('user_id', currentUser.id).eq('platform', platformKey);
-      if (error) return alert(`Could not remove: ${error.message}`);
+      if (error) return showToast(`Could not remove: ${error.message}`, 'error');
     }
     persistPlatforms((prev) => ({ ...prev, [platformKey]: { connected: false, details: '', pageName: '', rawInput: '', verifiedAt: null } }));
   };
 
-  const handleQueueAction = async (id, actionType) => {
-    const nextStatus = actionType === 'approve' ? 'approved' : 'recovered';
-    setFeedbackQueue((prev) => prev.map((item) => (item.id === id ? { ...item, status: nextStatus } : item)));
-    try { await supabase.from('reviews').update({ status: nextStatus }).eq('id', id); } catch (_e) {}
+  const handleQueueAction = async (item, actionType) => {
+    const draftText = (drafts[item.id] ?? item.aiDraft ?? '').trim();
+    const nextStatus = actionType === 'reply' ? 'replied' : actionType === 'escalate' ? 'escalated' : 'archived';
+    const nextDraft = actionType === 'escalate' ? (draftText || DEFAULT_PRIVATE_ESCALATION_PROMPT) : draftText;
+
+    setBusyQueueId(item.id);
+    try {
+      const payload = { status: nextStatus };
+      if (actionType !== 'dismiss') payload.ai_private_draft = nextDraft;
+
+      const { error } = await supabase.from('reviews').update(payload).eq('id', item.id);
+      if (error) throw error;
+
+      setFeedbackQueue((prev) =>
+        prev.map((row) =>
+          row.id === item.id
+            ? { ...row, status: nextStatus, aiDraft: actionType !== 'dismiss' ? nextDraft : row.aiDraft }
+            : row
+        )
+      );
+
+      if (actionType === 'reply') showToast(`Reply saved for ${item.customer}.`);
+      else if (actionType === 'escalate') showToast('Moved to Escalated for team email follow-up.');
+      else showToast('Item archived.');
+    } catch (err) {
+      showToast(`Could not update item: ${err.message}`, 'error');
+    } finally {
+      setBusyQueueId(null);
+    }
   };
 
   const handleSaveTwilioConfig = (e) => {
     e.preventDefault();
     setTwilioConfig((prev) => ({ ...prev, isLive: true }));
-    alert('Twilio & WhatsApp API credentials saved!');
+    showToast('Gateway credentials saved.');
   };
 
   const handleSendChatMessage = (e) => {
@@ -816,6 +894,12 @@ export default function RevPulsePlatform() {
 
   return (
     <div className="min-h-screen bg-gray-950 text-gray-100 font-sans relative selection:bg-blue-600 selection:text-white overflow-x-hidden">
+      {toast && (
+        <div className={`fixed top-5 right-5 z-50 px-5 py-3 rounded-xl text-xs font-semibold shadow-2xl border ${toast.type === 'error' ? 'bg-red-950 border-red-800 text-red-200' : 'bg-emerald-950 border-emerald-800 text-emerald-200'}`}>
+          {toast.message}
+        </div>
+      )}
+
       <header className="border-b border-gray-800/80 bg-gray-900/40 backdrop-blur-md sticky top-0 z-50">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-20 flex items-center justify-between">
           <div className="flex items-center space-x-4 sm:space-x-6">
@@ -843,7 +927,20 @@ export default function RevPulsePlatform() {
             {currentUser ? (
               <button onClick={handleSignOutUser} className="text-xs text-red-400 bg-transparent border-none cursor-pointer">{t.signOut}</button>
             ) : (
-              <button onClick={() => { setAuthMode('signup'); setShowAuthModal(true); }} className="px-3.5 py-2 bg-blue-600 text-white text-xs font-semibold rounded-xl border-none cursor-pointer">{t.getStarted}</button>
+              <>
+                <button
+                  onClick={() => { setAuthMode('signin'); setShowAuthModal(true); }}
+                  className="px-3.5 py-2 bg-gray-900 hover:bg-gray-800 text-gray-200 text-xs font-semibold rounded-xl border border-gray-700 cursor-pointer"
+                >
+                  {t.signIn}
+                </button>
+                <button
+                  onClick={() => { setAuthMode('signup'); setShowAuthModal(true); }}
+                  className="px-3.5 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold rounded-xl border-none cursor-pointer"
+                >
+                  {t.getStarted}
+                </button>
+              </>
             )}
             <button onClick={() => setMobileMenuOpen(!mobileMenuOpen)} className="lg:hidden p-2 bg-gray-900 border border-gray-800 rounded-xl text-gray-300">☰</button>
           </div>
@@ -855,6 +952,11 @@ export default function RevPulsePlatform() {
             {currentUser && <button onClick={() => { setActiveTab('dashboard'); setMobileMenuOpen(false); }} className="text-left py-1 text-gray-300 bg-transparent border-none">{t.dashboard}</button>}
             <button onClick={() => { setActiveTab('knowledge'); setMobileMenuOpen(false); }} className="text-left py-1 text-gray-300 bg-transparent border-none">{t.knowledge}</button>
             <button onClick={() => { setActiveTab('legal'); setMobileMenuOpen(false); }} className="text-left py-1 text-gray-300 bg-transparent border-none">{t.legal}</button>
+            {!currentUser && (
+              <button onClick={() => { setAuthMode('signin'); setShowAuthModal(true); setMobileMenuOpen(false); }} className="text-left py-1 text-blue-400 font-semibold bg-transparent border-none">
+                {t.signIn}
+              </button>
+            )}
           </div>
         )}
       </header>
@@ -870,8 +972,11 @@ export default function RevPulsePlatform() {
                   <div className="text-xs font-semibold text-blue-300 uppercase">{slide.badge}</div>
                   <h1 className="text-3xl sm:text-5xl font-extrabold text-white">{slide.title}</h1>
                   <p className="text-sm text-gray-300">{slide.subtitle}</p>
-                  <div className="flex gap-3">
+                  <div className="flex flex-wrap gap-3">
                     <button onClick={() => { setAuthMode('signup'); setShowAuthModal(true); }} className="px-5 py-3 bg-blue-600 text-white text-xs font-semibold rounded-xl border-none cursor-pointer">{t.getStarted}</button>
+                    {!currentUser && (
+                      <button onClick={() => { setAuthMode('signin'); setShowAuthModal(true); }} className="px-5 py-3 bg-gray-900/90 border border-gray-600 text-white text-xs font-semibold rounded-xl cursor-pointer">{t.signIn}</button>
+                    )}
                     <button onClick={() => setActiveTab('knowledge')} className="px-5 py-3 bg-gray-900 border border-gray-700 text-gray-200 text-xs font-semibold rounded-xl cursor-pointer">{t.exploreKnowledge}</button>
                   </div>
                 </div>
@@ -980,19 +1085,63 @@ export default function RevPulsePlatform() {
                 <div className="text-xs text-gray-300">Connected Channels: <strong>{connectedPlatformList.length} / {platformMetadata.length}</strong> · Pending Feedback: <strong>{pendingFeedbackCount}</strong></div>
                 <button onClick={() => { resetConnectWizard(); setShowConnectModal(true); }} className="px-4 py-2 bg-purple-600 text-white text-xs font-semibold rounded-xl border-none cursor-pointer">Connect Business Pages</button>
               </div>
+
+              <div className="flex flex-wrap gap-2">
+                {STATUS_TABS.map((tab) => {
+                  const count = tab.id === 'all' ? feedbackQueue.length : feedbackQueue.filter((item) => normalizeStatus(item.status) === tab.id).length;
+                  return (
+                    <button
+                      key={tab.id}
+                      onClick={() => setStatusFilter(tab.id)}
+                      className={`px-4 py-1.5 rounded-full text-xs font-semibold border cursor-pointer ${statusFilter === tab.id ? 'bg-blue-600 border-blue-500 text-white' : 'bg-gray-900 border-gray-800 text-gray-400 hover:text-gray-200'}`}
+                    >
+                      {tab.label} ({count})
+                    </button>
+                  );
+                })}
+              </div>
+
               <div className="space-y-3">
-                {feedbackQueue.map((item) => (
-                  <div key={item.id} className="bg-gray-900 border border-gray-800 p-5 rounded-2xl space-y-2">
-                    <div className="text-xs font-bold text-white">{item.platform} · {item.customer} · {item.status}</div>
-                    <p className="text-xs text-gray-300">{item.text}</p>
-                    {item.status === 'pending' && (
-                      <div className="flex gap-2">
-                        <button onClick={() => handleQueueAction(item.id, 'approve')} className="px-3 py-1.5 bg-emerald-600 text-white text-xs rounded-xl border-none cursor-pointer">Approve Reply</button>
-                        {item.rating <= 3 && <button onClick={() => handleQueueAction(item.id, 'recover')} className="px-3 py-1.5 bg-purple-600 text-white text-xs rounded-xl border-none cursor-pointer">Trigger Recovery</button>}
+                {filteredFeedbackQueue.map((item) => {
+                  const normStatus = normalizeStatus(item.status);
+                  const isOutOfScope = !item.aiDraft?.trim();
+                  const currentDraft = drafts[item.id] ?? DEFAULT_PUBLIC_HANDOFF;
+                  const isBusy = busyQueueId === item.id;
+
+                  return (
+                    <div key={item.id} className="bg-gray-900 border border-gray-800 p-5 rounded-2xl space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div className="font-bold text-white">
+                          {item.platform} · {item.customer}
+                          <span className={`ml-2 px-2 py-0.5 rounded-full text-[10px] uppercase border ${isOutOfScope ? 'bg-amber-950/60 text-amber-300 border-amber-800' : 'bg-blue-950/60 text-blue-300 border-blue-800'}`}>
+                            {isOutOfScope ? 'Out of Scope' : 'FAQ Match'}
+                          </span>
+                        </div>
+                        <span className="text-gray-400 uppercase">{normStatus}</span>
                       </div>
-                    )}
-                  </div>
-                ))}
+                      <p className="text-xs text-gray-200 bg-gray-950 border border-gray-800 p-3 rounded-xl">"{item.text}"</p>
+                      <div className="bg-blue-950/20 border border-blue-900/40 p-3 rounded-xl space-y-1.5">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-blue-300">Suggested Response (Editable)</div>
+                        <textarea
+                          rows={2}
+                          value={currentDraft}
+                          onChange={(e) => setDrafts((prev) => ({ ...prev, [item.id]: e.target.value }))}
+                          disabled={isBusy}
+                          className="w-full bg-gray-950 border border-gray-800 rounded-xl p-2.5 text-xs text-gray-100"
+                        />
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {normStatus !== 'archived' && (
+                          <button onClick={() => handleQueueAction(item, 'dismiss')} disabled={isBusy} className="px-3 py-1.5 bg-gray-800 text-gray-300 text-xs rounded-xl border-none cursor-pointer">Dismiss</button>
+                        )}
+                        {normStatus !== 'escalated' && (
+                          <button onClick={() => handleQueueAction(item, 'escalate')} disabled={isBusy} className="px-3 py-1.5 bg-purple-600 text-white text-xs rounded-xl border-none cursor-pointer">Escalate to Email</button>
+                        )}
+                        <button onClick={() => handleQueueAction(item, 'reply')} disabled={isBusy || !currentDraft.trim()} className="px-4 py-1.5 bg-emerald-600 text-white text-xs rounded-xl border-none cursor-pointer">Send Reply</button>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
               <div className="bg-gray-900 border border-gray-800 p-6 rounded-3xl">
                 <h3 className="text-base font-bold text-white mb-3">14-Day Conversion Funnel</h3>
