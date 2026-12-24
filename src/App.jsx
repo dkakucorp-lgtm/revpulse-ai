@@ -804,13 +804,23 @@ export default function RevPulsePlatform() {
         if (replyErr || replyRes?.error) throw new Error(replyErr?.message || replyRes?.error || 'Instagram reply failed');
       } else if (actionType === 'reply' && (String(item.platform || '').toLowerCase().includes('facebook') || String(item.platform || '').toLowerCase().includes('messenger'))) {
         if (!item.isDm && !item.externalId) throw new Error('Missing Facebook comment_id on this review row.');
+        const isFbDm = item.isDm || String(item.customer || '').toLowerCase().includes('messenger user');
         const cleanRecipientId = String(item.customer || '').match(/\d{10,}/)?.[0] || String(item.customer || '').trim();
         const { data: replyRes, error: replyErr } = await supabase.functions.invoke('send-facebook-reply', {
-          body: item.isDm
+          body: isFbDm
             ? { type: 'dm', recipient_id: cleanRecipientId, recipient_page_id: item.recipientPageId, message: draftText, user_id: currentUser.id }
             : { type: 'comment', comment_id: item.externalId, message: draftText, user_id: currentUser.id },
         });
-        if (replyErr || replyRes?.error) throw new Error(replyErr?.message || replyRes?.error || 'Facebook reply failed');
+        if (replyErr || replyRes?.error) {
+          let detail = replyRes?.error || replyErr?.message || 'Facebook reply failed';
+          if (replyErr?.context && typeof replyErr.context.json === 'function') {
+            try {
+              const errBody = await replyErr.context.json();
+              if (errBody?.error) detail = errBody.error;
+            } catch {}
+          }
+          throw new Error(detail);
+        }
       }
 
       const payload = actionType === 'reply' ? { status: nextStatus, ai_private_draft: draftText } : { status: nextStatus };
