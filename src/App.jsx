@@ -806,8 +806,8 @@ export default function RevPulsePlatform() {
         if (!item.isDm && !item.externalId) throw new Error('Missing Facebook comment_id on this review row.');
         const isFbDm = item.isDm || String(item.customer || '').toLowerCase().includes('messenger user');
         const cleanRecipientId =
-          String(item.externalId || '').match(/\d{10,}/)?.[0] ||
           String(item.customer || '').match(/\d{10,}/)?.[0] ||
+          String(item.externalId || '').match(/\d{10,}/)?.[0] ||
           String(item.externalId || item.customer || '').trim();
         const { data: replyRes, error: replyErr } = await supabase.functions.invoke('send-facebook-reply', {
           body: isFbDm
