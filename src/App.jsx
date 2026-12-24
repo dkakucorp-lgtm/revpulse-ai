@@ -249,7 +249,7 @@ const categoryTranslations = {
   en: { all: "All Industries", hvac: "HVAC & Trades", dental: "Dental & Healthcare", contractors: "Contractors & Permits", hospitality: "Restaurants & Dining", hotels: "Hotels & Rentals", ecommerce: "E-Commerce", automotive: "Auto Repair", financial: "Finance & CPAs", legal: "Legal & Consulting", wellness: "Health & Beauty", veterinary: "Veterinary & Pets" },
   fr: { all: "Toutes", hvac: "CVC", dental: "Dentaire", contractors: "Permis", hospitality: "Restaurants", hotels: "Hôtels", ecommerce: "E-Commerce", automotive: "Auto", financial: "Finance", legal: "Juridique", wellness: "Santé", veterinary: "Vétérinaire" },
   es: { all: "Todas", hvac: "HVAC", dental: "Dental", contractors: "Permisos", hospitality: "Restaurantes", hotels: "Hoteles", ecommerce: "E-Commerce", automotive: "Autos", financial: "Finanzas", legal: "Legal", wellness: "Salud", veterinary: "Veterinaria" },
-  it: { all: "Tutte", hvac: "HVAC", dental: "Dentale", contractors: "Permessi", hospitality: "Restauranti", hotels: "Hotel", ecommerce: "E-Commerce", automotive: "Auto", financial: "Finanza", legal: "Legale", wellness: "Salute", veterinary: "Veterinaria" },
+  it: { all: "Tutte", hvac: "HVAC", dental: "Dentale", contractors: "Permessi", hospitality: "Ristoranti", hotels: "Hotel", ecommerce: "E-Commerce", automotive: "Auto", financial: "Finanza", legal: "Legale", wellness: "Salute", veterinary: "Veterinaria" },
   ar: { all: "الكل", hvac: "التكييف", dental: "الأسنان", contractors: "التصاريح", hospitality: "المطاعم", hotels: "الفنادق", ecommerce: "التجارة", automotive: "السيارات", financial: "المالية", legal: "القانون", wellness: "الصحة", veterinary: "البيطري" },
   ur: { all: "سب", hvac: "ایچ وی اے سی", dental: "ڈینٹل", contractors: "پرمٹس", hospitality: "ریسٹورنٹس", hotels: "ہوٹلز", ecommerce: "ای کامرس", automotive: "آٹو", financial: "فنانس", legal: "قانونی", wellness: "صحت", veterinary: "ویٹرنری" }
 };
@@ -552,15 +552,10 @@ export default function RevPulsePlatform() {
       rawStatus: row.status || 'pending',
       externalId:
         row.external_id ||
+        row.external_event_id ||
         row.comment_id ||
         row.platform_review_id ||
         row.external_review_id ||
-        row.meta_comment_id ||
-        row.source_id ||
-        row.provider_id ||
-        row.platform_id ||
-        row.externalId ||
-        row.commentId ||
         null,
       isLiveDb: true
     });
