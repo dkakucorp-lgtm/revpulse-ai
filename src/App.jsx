@@ -805,7 +805,10 @@ export default function RevPulsePlatform() {
       } else if (actionType === 'reply' && (String(item.platform || '').toLowerCase().includes('facebook') || String(item.platform || '').toLowerCase().includes('messenger'))) {
         if (!item.isDm && !item.externalId) throw new Error('Missing Facebook comment_id on this review row.');
         const isFbDm = item.isDm || String(item.customer || '').toLowerCase().includes('messenger user');
-        const cleanRecipientId = String(item.customer || '').match(/\d{10,}/)?.[0] || String(item.customer || '').trim();
+        const cleanRecipientId =
+          String(item.externalId || '').match(/\d{10,}/)?.[0] ||
+          String(item.customer || '').match(/\d{10,}/)?.[0] ||
+          String(item.externalId || item.customer || '').trim();
         const { data: replyRes, error: replyErr } = await supabase.functions.invoke('send-facebook-reply', {
           body: isFbDm
             ? { type: 'dm', recipient_id: cleanRecipientId, recipient_page_id: item.recipientPageId, message: draftText, user_id: currentUser.id }
