@@ -550,6 +550,7 @@ export default function RevPulsePlatform() {
       text: row.review_text || '',
       aiDraft: row.ai_private_draft || '',
       rawStatus: row.status || 'pending',
+      isDm: !row.external_id && Boolean(row.external_event_id),
       externalId:
         row.external_id ||
         row.external_event_id ||
@@ -848,15 +849,23 @@ export default function RevPulsePlatform() {
       if (actionType === 'reply') {
         const isInstagram = String(item.platform || '').toLowerCase().includes('instagram');
         if (isInstagram) {
-          if (!item.externalId) {
+          if (!item.isDm && !item.externalId) {
             throw new Error('Missing Instagram comment_id on this review row.');
           }
           const { data: replyRes, error: replyErr } = await supabase.functions.invoke('send-instagram-reply', {
-            body: {
-              comment_id: item.externalId,
-              message: draftText,
-              user_id: currentUser.id,
-            },
+            body: item.isDm
+              ? {
+                  type: 'dm',
+                  recipient_id: item.customer,
+                  message: draftText,
+                  user_id: currentUser.id,
+                }
+              : {
+                  type: 'comment',
+                  comment_id: item.externalId,
+                  message: draftText,
+                  user_id: currentUser.id,
+                },
           });
           if (replyErr || replyRes?.error) {
             throw new Error(replyErr?.message || replyRes?.error || 'Instagram reply failed');
