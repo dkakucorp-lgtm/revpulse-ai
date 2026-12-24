@@ -12,9 +12,6 @@ import slide4Img from './slide4.png';
 const DEFAULT_PUBLIC_HANDOFF =
   "Great question! Since this is outside our usual topics, we've sent you a quick DM so our team can give you an accurate answer.";
 
-const DEFAULT_PRIVATE_ESCALATION_PROMPT =
-  "Thanks for asking! It looks like this falls outside our usual product/service topics, so we'd love to pass it to our team for a proper answer. Would you like us to send your message straight to them? (Yes / No)";
-
 const STATUS_TABS = [
   { id: 'pending', label: 'Pending' },
   { id: 'replied', label: 'Replied' },
@@ -362,7 +359,7 @@ const readUserPlatforms = (user) => {
 const getFolder = (status) => {
   if (status === 'resolved' || status === 'replied' || status === 'approved') return 'replied';
   if (status === 'archived') return 'archived';
-  return 'pending'; // includes 'pending', 'escalated', 'recovered' so nothing is ever hidden
+  return 'pending';
 };
 
 export default function RevPulsePlatform() {
@@ -420,7 +417,7 @@ export default function RevPulsePlatform() {
 
   const showToast = (message, type = 'success') => {
     setToast({ message, type });
-    setTimeout(() => setToast(null), 3500);
+    setTimeout(() => setToast(null), 4000);
   };
 
   useEffect(() => {
@@ -553,6 +550,12 @@ export default function RevPulsePlatform() {
       text: row.review_text || '',
       aiDraft: row.ai_private_draft || '',
       rawStatus: row.status || 'pending',
+      externalId:
+        row.external_id ||
+        row.comment_id ||
+        row.platform_review_id ||
+        row.external_review_id ||
+        null,
       isLiveDb: true
     });
 
@@ -837,13 +840,32 @@ export default function RevPulsePlatform() {
 
   const handleQueueAction = async (item, actionType) => {
     const draftText = (drafts[item.id] ?? item.aiDraft ?? '').trim();
-    const nextStatus = actionType === 'reply' ? 'replied' : actionType === 'escalate' ? 'escalated' : 'archived';
-    const nextDraft = actionType === 'escalate' ? (draftText || DEFAULT_PRIVATE_ESCALATION_PROMPT) : draftText;
+    const nextStatus = actionType === 'reply' ? 'replied' : 'archived';
 
     setBusyQueueId(item.id);
     try {
+      // If replying on Instagram, post outbound reply via Edge Function FIRST
+      if (actionType === 'reply') {
+        const isInstagram = String(item.platform || '').toLowerCase().includes('instagram');
+        if (isInstagram) {
+          if (!item.externalId) {
+            throw new Error('Missing Instagram comment_id on this review row.');
+          }
+          const { data: replyRes, error: replyErr } = await supabase.functions.invoke('send-instagram-reply', {
+            body: {
+              comment_id: item.externalId,
+              message: draftText,
+              user_id: currentUser.id,
+            },
+          });
+          if (replyErr || replyRes?.error) {
+            throw new Error(replyErr?.message || replyRes?.error || 'Instagram reply failed');
+          }
+        }
+      }
+
       const payload = { status: nextStatus };
-      if (actionType !== 'dismiss') payload.ai_private_draft = nextDraft;
+      if (actionType === 'reply') payload.ai_private_draft = draftText;
 
       const { error } = await supabase.from('reviews').update(payload).eq('id', item.id);
       if (error) throw error;
@@ -851,16 +873,15 @@ export default function RevPulsePlatform() {
       setFeedbackQueue((prev) =>
         prev.map((row) =>
           row.id === item.id
-            ? { ...row, rawStatus: nextStatus, aiDraft: actionType !== 'dismiss' ? nextDraft : row.aiDraft }
+            ? { ...row, rawStatus: nextStatus, aiDraft: actionType === 'reply' ? draftText : row.aiDraft }
             : row
         )
       );
 
-      if (actionType === 'reply') showToast(`Reply saved and moved to Replied.`);
-      else if (actionType === 'escalate') showToast('Flagged for email follow-up in Pending.');
+      if (actionType === 'reply') showToast('Reply sent and moved to Replied.');
       else showToast('Item dismissed.');
     } catch (err) {
-      showToast(`Could not update item: ${err.message}`, 'error');
+      showToast(`Could not complete action: ${err.message}`, 'error');
     } finally {
       setBusyQueueId(null);
     }
@@ -1105,7 +1126,6 @@ export default function RevPulsePlatform() {
                   filteredFeedbackQueue.map((item) => {
                     const folder = getFolder(item.rawStatus);
                     const isNonTrade = !item.aiDraft?.trim();
-                    const isFlaggedEmail = item.rawStatus === 'escalated' || item.rawStatus === 'recovered';
                     const currentDraft = drafts[item.id] ?? DEFAULT_PUBLIC_HANDOFF;
                     const isBusy = busyQueueId === item.id;
 
@@ -1117,11 +1137,6 @@ export default function RevPulsePlatform() {
                             {isNonTrade && (
                               <span className="px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-amber-950/60 text-amber-300 border border-amber-800">
                                 Question is non-trade related
-                              </span>
-                            )}
-                            {isFlaggedEmail && folder === 'pending' && (
-                              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-purple-950/70 text-purple-300 border border-purple-700">
-                                Needs Email Follow-up
                               </span>
                             )}
                           </div>
@@ -1140,10 +1155,9 @@ export default function RevPulsePlatform() {
                         </div>
                         <div className="flex flex-wrap gap-2">
                           <button onClick={() => handleQueueAction(item, 'dismiss')} disabled={isBusy} className="px-3 py-1.5 bg-gray-800 text-gray-300 text-xs rounded-xl border-none cursor-pointer">Dismiss</button>
-                          {folder === 'pending' && !isFlaggedEmail && (
-                            <button onClick={() => handleQueueAction(item, 'escalate')} disabled={isBusy} className="px-3 py-1.5 bg-purple-600 text-white text-xs rounded-xl border-none cursor-pointer">Escalate to Email</button>
-                          )}
-                          <button onClick={() => handleQueueAction(item, 'reply')} disabled={isBusy || !currentDraft.trim()} className="px-4 py-1.5 bg-emerald-600 text-white text-xs rounded-xl border-none cursor-pointer">Send Reply</button>
+                          <button onClick={() => handleQueueAction(item, 'reply')} disabled={isBusy || !currentDraft.trim()} className="px-4 py-1.5 bg-emerald-600 text-white text-xs rounded-xl border-none cursor-pointer">
+                            {isBusy ? 'Sending...' : 'Send Reply'}
+                          </button>
                         </div>
                       </div>
                     );
