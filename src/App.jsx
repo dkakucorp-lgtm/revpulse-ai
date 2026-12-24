@@ -12,6 +12,43 @@ import slide4Img from './slide4.png';
 const DEFAULT_PUBLIC_HANDOFF =
   "Great question! Since this is outside our usual topics, we've sent you a quick DM so our team can give you an accurate answer.";
 
+const getFallbackResponse = (text) => {
+  const clean = String(text || '')
+    .toLowerCase()
+    .replace(/@[\w.]+/g, '')
+    .trim();
+
+  if (/\b(thanks|thank you|thx|ty|jazakallah|shukriya|appreciate|grateful)\b/.test(clean)) {
+    return {
+      isNonTrade: false,
+      label: 'Simple acknowledgment',
+      draft: 'You are most welcome! Thank you for reaching out—have a blessed day!',
+    };
+  }
+
+  if (/^(hi|hello|hey|salam|assalam|good morning|good evening|good afternoon)\b/.test(clean)) {
+    return {
+      isNonTrade: false,
+      label: 'Greeting',
+      draft: 'Hello! Thank you for connecting with us. How can we help you today?',
+    };
+  }
+
+  if (/\b(great|awesome|love this|nice|wonderful|mashallah|subhanallah|amazing)\b/.test(clean)) {
+    return {
+      isNonTrade: false,
+      label: 'Positive feedback',
+      draft: 'Thank you so much for your kind words! We truly appreciate your support—have a blessed day!',
+    };
+  }
+
+  return {
+    isNonTrade: true,
+    label: 'Question is non-trade related',
+    draft: DEFAULT_PUBLIC_HANDOFF,
+  };
+};
+
 const STATUS_TABS = [
   { id: 'pending', label: 'Pending' },
   { id: 'replied', label: 'Replied' },
@@ -146,7 +183,7 @@ const translations = {
     pricingHeader: "Precios y Planes Transparentes", pricingSub: "Elija su plan.",
     starterPlanBadge: "Plan Inicial", starterPlanTitle: "Ubicación Única", starterPrice: "$29", starterPeriod: " / mes",
     starterFeature1: "✓ Flujo asistido", starterFeature2: "✓ Aprobación humana", starterFeature3: "✓ Matrices multiindustria",
-    proPlanBadge: "Plan Pro", proPlanTitle: "Multi-Ubicación", proPrice: "$79", starterPeriod: " / mes",
+    proPlanBadge: "Plan Pro", proPlanTitle: "Multi-Ubicación", proPrice: "$79", proPeriod: " / mes",
     proFeature1: "✓ Hasta 3 ubicaciones", proFeature2: "✓ SMS, WhatsApp y Email", proFeature3: "✓ Recuperación en vivo",
     mostPopular: "Más Popular", legalSubtitle: "Legal y Cumplimiento",
     legalTitle: "RevPulse — Términos y Privacidad", legalMeta: "Vigencia: 11 de noviembre de 2026 | revpulsetools@gmail.com",
@@ -540,26 +577,36 @@ export default function RevPulsePlatform() {
       return;
     }
     let isMounted = true;
-    const mapRow = (row) => ({
-      id: row.id,
-      platform: row.platform || 'Channel',
-      customer: row.reviewer_name || 'Customer',
-      rating: row.rating || 3,
-      vertical: row.location_id || 'General Inquiry',
-      time: row.created_at ? new Date(row.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Live',
-      text: row.review_text || '',
-      aiDraft: row.ai_private_draft || '',
-      rawStatus: row.status || 'pending',
-      isDm: !row.external_id && Boolean(row.external_event_id),
-      externalId:
-        row.external_id ||
-        row.external_event_id ||
-        row.comment_id ||
-        row.platform_review_id ||
-        row.external_review_id ||
-        null,
-      isLiveDb: true
-    });
+    const mapRow = (row) => {
+      const hasSavedDraft = Boolean(row.ai_private_draft?.trim());
+      const fallback = hasSavedDraft
+        ? { isNonTrade: false, label: null, draft: row.ai_private_draft }
+        : getFallbackResponse(row.review_text);
+
+      return {
+        id: row.id,
+        platform: row.platform || 'Channel',
+        customer: row.reviewer_name || 'Customer',
+        rating: row.rating || 3,
+        vertical: row.location_id || 'General Inquiry',
+        time: row.created_at ? new Date(row.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Live',
+        text: row.review_text || '',
+        aiDraft: fallback.draft,
+        isNonTrade: fallback.isNonTrade,
+        fallbackLabel: fallback.label,
+        rawStatus: row.status || 'pending',
+        isDm: !row.external_id && Boolean(row.external_event_id),
+        recipientPageId: row.recipient_page_id || null,
+        externalId:
+          row.external_id ||
+          row.external_event_id ||
+          row.comment_id ||
+          row.platform_review_id ||
+          row.external_review_id ||
+          null,
+        isLiveDb: true
+      };
+    };
 
     supabase.from('reviews').select('*').eq('user_id', currentUser.id).order('created_at', { ascending: false }).limit(25)
       .then(({ data, error }) => {
@@ -568,7 +615,7 @@ export default function RevPulsePlatform() {
           setFeedbackQueue(mapped);
           const nextDrafts = {};
           mapped.forEach((item) => {
-            nextDrafts[item.id] = item.aiDraft?.trim() ? item.aiDraft : DEFAULT_PUBLIC_HANDOFF;
+            nextDrafts[item.id] = item.aiDraft;
           });
           setDrafts(nextDrafts);
         }
@@ -582,7 +629,7 @@ export default function RevPulsePlatform() {
           setFeedbackQueue((prev) => [mapped, ...prev]);
           setDrafts((prev) => ({
             ...prev,
-            [mapped.id]: mapped.aiDraft?.trim() ? mapped.aiDraft : DEFAULT_PUBLIC_HANDOFF
+            [mapped.id]: mapped.aiDraft
           }));
         }
       })
@@ -857,6 +904,7 @@ export default function RevPulsePlatform() {
               ? {
                   type: 'dm',
                   recipient_id: item.customer,
+                  recipient_page_id: item.recipientPageId,
                   message: draftText,
                   user_id: currentUser.id,
                 }
@@ -1134,8 +1182,7 @@ export default function RevPulsePlatform() {
                 ) : (
                   filteredFeedbackQueue.map((item) => {
                     const folder = getFolder(item.rawStatus);
-                    const isNonTrade = !item.aiDraft?.trim();
-                    const currentDraft = drafts[item.id] ?? DEFAULT_PUBLIC_HANDOFF;
+                    const currentDraft = drafts[item.id] ?? item.aiDraft ?? DEFAULT_PUBLIC_HANDOFF;
                     const isBusy = busyQueueId === item.id;
 
                     return (
@@ -1143,9 +1190,15 @@ export default function RevPulsePlatform() {
                         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                           <div className="flex flex-wrap items-center gap-2 font-bold text-white">
                             <span>{item.platform} · {item.customer}</span>
-                            {isNonTrade && (
-                              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-amber-950/60 text-amber-300 border border-amber-800">
-                                Question is non-trade related
+                            {item.fallbackLabel && (
+                              <span
+                                className={`px-2.5 py-0.5 rounded-full text-[10px] font-semibold border ${
+                                  item.isNonTrade
+                                    ? 'bg-amber-950/60 text-amber-300 border-amber-800'
+                                    : 'bg-emerald-950/60 text-emerald-300 border-emerald-800'
+                                }`}
+                              >
+                                {item.fallbackLabel}
                               </span>
                             )}
                           </div>
