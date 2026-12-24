@@ -802,6 +802,14 @@ export default function RevPulsePlatform() {
             : { type: 'comment', comment_id: item.externalId, message: draftText, user_id: currentUser.id },
         });
         if (replyErr || replyRes?.error) throw new Error(replyErr?.message || replyRes?.error || 'Instagram reply failed');
+      } else if (actionType === 'reply' && (String(item.platform || '').toLowerCase().includes('facebook') || String(item.platform || '').toLowerCase().includes('messenger'))) {
+        if (!item.isDm && !item.externalId) throw new Error('Missing Facebook comment_id on this review row.');
+        const { data: replyRes, error: replyErr } = await supabase.functions.invoke('send-facebook-reply', {
+          body: item.isDm
+            ? { type: 'dm', recipient_id: item.customer, recipient_page_id: item.recipientPageId, message: draftText, user_id: currentUser.id }
+            : { type: 'comment', comment_id: item.externalId, message: draftText, user_id: currentUser.id },
+        });
+        if (replyErr || replyRes?.error) throw new Error(replyErr?.message || replyRes?.error || 'Facebook reply failed');
       }
 
       const payload = actionType === 'reply' ? { status: nextStatus, ai_private_draft: draftText } : { status: nextStatus };
