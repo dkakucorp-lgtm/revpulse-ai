@@ -95,7 +95,7 @@ serve(async (req) => {
     const graphUrl =
       type === "dm"
         ? `https://graph.facebook.com/v21.0/me/messages?access_token=${encodeURIComponent(accessToken)}`
-        : `https://graph.facebook.com/v21.0/${encodeURIComponent(commentId)}/replies?access_token=${encodeURIComponent(accessToken)}`;
+        : `https://graph.facebook.com/v21.0/${encodeURIComponent(commentId)}/comments?access_token=${encodeURIComponent(accessToken)}`;
 
     const graphPayload =
       type === "dm"
